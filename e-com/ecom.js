@@ -984,8 +984,8 @@
               <button type="button" class="btn-card-order" data-buynow-code="${escapeHtml(p.code)}" style="flex:1;">
                 ⚡ Acquista
               </button>
-              <button type="button" class="btn-card-share" data-share-code="${escapeHtml(p.code)}" title="Copia link diretto SEO prodotto per WhatsApp / Social">
-                🔗
+              <button type="button" class="btn-card-share" data-share-code="${escapeHtml(p.code)}" title="Apri la scheda completa del prodotto in una nuova pagina">
+                📄 Scheda ↗
               </button>
             </div>
           </div>
@@ -1024,26 +1024,19 @@
       });
     });
 
-    // Listener "🔗 Condividi Link SEO"
+    // Listener "📄 Scheda ↗" (Apre la landing page dedicata in una nuova finestra/scheda)
     grid.querySelectorAll('[data-share-code]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
         const code = btn.getAttribute('data-share-code');
         const prod = getProductByCode(code);
         if (!prod) return;
         const isCorePromo = String(prod.code).toUpperCase().startsWith('COR');
-        const shareUrl = isCorePromo
-          ? `${window.location.origin}/e-com/p/${encodeURIComponent(prod.code)}.html`
-          : `${window.location.origin}/e-com/?prodotto=${encodeURIComponent(prod.code)}&agent=${encodeURIComponent(EcomState.context.agentCode)}`;
-        updateSeoForSingleProduct(prod);
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(shareUrl).then(() => {
-            showToast(`🔗 Link SEO copiato per ${prod.code}! Pronto per Social e WhatsApp.`);
-          }).catch(() => {
-            prompt('Copia il link diretto del prodotto:', shareUrl);
-          });
-        } else {
-          prompt('Copia il link diretto del prodotto:', shareUrl);
-        }
+        const targetUrl = isCorePromo
+          ? `/e-com/p/${encodeURIComponent(prod.code)}.html`
+          : `/e-com/?prodotto=${encodeURIComponent(prod.code)}&agent=${encodeURIComponent(EcomState.context.agentCode)}`;
+        window.open(targetUrl, '_blank');
       });
     });
   }
