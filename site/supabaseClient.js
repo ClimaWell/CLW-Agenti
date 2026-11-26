@@ -173,7 +173,16 @@
           let from = 0;
           const chunkSize = 1000;
           const maxLimit = options.limit || 20000;
-          const targetCols = 'code, description, price, stock_qty, available_qty, um, brand, barcode, primary_location, image_ref, image_url, discount_family, max_discount, active';
+          let targetCols = 'code, description, price, stock_qty, available_qty, um, brand, barcode, primary_location, image_ref, image_url, discount_family, max_discount, active, purchase_cost, purchase_discount, supplier_name, last_purchase_date';
+
+          try {
+            const probe = await client.from('products').select(targetCols).limit(1);
+            if (probe.error) {
+              targetCols = 'code, description, price, stock_qty, available_qty, um, brand, barcode, primary_location, image_ref, image_url, discount_family, max_discount, active';
+            }
+          } catch (_) {
+            targetCols = 'code, description, price, stock_qty, available_qty, um, brand, barcode, primary_location, image_ref, image_url, discount_family, max_discount, active';
+          }
 
           while (from < maxLimit) {
             const to = Math.min(from + chunkSize - 1, maxLimit - 1);

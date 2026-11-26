@@ -229,15 +229,15 @@ body {
   background: #ffffff;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 18px 20px;
+  padding: 10px 14px;
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .kpi-card .label {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 750;
   color: var(--muted);
   text-transform: uppercase;
@@ -245,13 +245,14 @@ body {
 }
 
 .kpi-card .value {
-  font-size: 1.6rem;
+  font-size: 1.25rem;
   font-weight: 900;
   color: var(--ink);
+  line-height: 1.15;
 }
 
 .kpi-card .trend {
-  font-size: 0.75rem;
+  font-size: 0.70rem;
   font-weight: 600;
   color: var(--green);
 }
@@ -261,20 +262,20 @@ body {
   background: #ffffff;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 22px;
+  padding: 14px 16px;
   box-shadow: var(--shadow);
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 
 .card-section-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 
 .card-section-head h2 {
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 800;
   color: var(--ink);
 }
@@ -290,28 +291,58 @@ body {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
 }
 
 .hub-table th {
   background: #f8fafc;
-  padding: 10px 14px;
+  padding: 6px 8px;
   font-weight: 750;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
   text-transform: uppercase;
-  font-size: 0.7rem;
-  letter-spacing: 0.04em;
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
 }
 
 .hub-table td {
-  padding: 12px 14px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--line);
   color: var(--ink);
+  line-height: 1.25;
 }
 
 .hub-table tr:hover {
   background: #f8fafc;
+}
+
+/* BADGES MARGINI COMMERCIALE */
+.badge-margin {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.badge-margin.high {
+  background: #ecfdf5;
+  color: #059669;
+  border: 1px solid #a7f3d0;
+}
+.badge-margin.mid {
+  background: #fefce8;
+  color: #ca8a04;
+  border: 1px solid #fef08a;
+}
+.badge-margin.low {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+.badge-margin.none {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 /* BADGES */
@@ -696,19 +727,19 @@ body {
 
 .product-filters-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
   align-items: flex-end;
 }
 
 .filter-control-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .filter-control-wrap label {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 750;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -717,10 +748,10 @@ body {
 
 .filter-control-wrap select,
 .filter-control-wrap input {
-  padding: 8px 10px;
+  padding: 5px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-family: inherit;
   background: #ffffff;
   outline: none;

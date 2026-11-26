@@ -26,7 +26,8 @@ const HubState = {
     classCode: 'ALL',
     groupCode: 'ALL',
     page: 1,
-    pageSize: 50
+    pageSize: 50,
+    sortBy: 'DEFAULT'
   },
   opportunities: [
     { id: '1', title: 'Impianto Pompa di Calore R32', customer: 'Termoidraulica Fiorentina Srl', value: 8500, stage: 'nuovo', agent: 'Lupi Daniele' },
@@ -685,6 +686,37 @@ function getProductMeta(p) {
     maxDiscount = Number(p.sconto_max);
   }
 
+  const purchaseCost = Number(p.purchase_cost ?? p.costo_acquisto ?? p.ultimo_costo ?? p.last_purchase_price ?? p.pz_netto_acq ?? 0);
+  const purchaseDiscount = String(p.purchase_discount ?? p.sconto_acquisto ?? p.sconto_acq ?? p.jscontoacq ?? '').trim();
+  const supplierName = String(p.supplier_name ?? p.fornitore_nome ?? p.rag_soc_fornitore ?? '').trim();
+  const lastPurchaseDate = String(p.last_purchase_date ?? p.data_acquisto ?? '').trim();
+
+  let marginEur = 0;
+  let marginPct = null;
+  let marginAtMaxDisc = null;
+
+  if (price > 0 && purchaseCost > 0) {
+    marginEur = price - purchaseCost;
+    marginPct = (marginEur / price) * 100;
+    if (maxDiscount !== null && !isNaN(maxDiscount)) {
+      const discountedPrice = price * (1 - maxDiscount / 100);
+      marginAtMaxDisc = discountedPrice > 0 ? ((discountedPrice - purchaseCost) / discountedPrice) * 100 : null;
+    }
+  } else if (price > 0 && purchaseDiscount) {
+    const parts = purchaseDiscount.split('+').map(x => parseFloat(x.replace(',', '.'))).filter(n => !isNaN(n));
+    if (parts.length > 0) {
+      let netCoeff = 1.0;
+      parts.forEach(disc => { netCoeff *= (1 - disc / 100); });
+      const estimatedCost = price * netCoeff;
+      marginEur = price - estimatedCost;
+      marginPct = (marginEur / price) * 100;
+      if (maxDiscount !== null && !isNaN(maxDiscount)) {
+        const discountedPrice = price * (1 - maxDiscount / 100);
+        marginAtMaxDisc = discountedPrice > 0 ? ((discountedPrice - estimatedCost) / discountedPrice) * 100 : null;
+      }
+    }
+  }
+
   const imageUrl = p.image_url || p.imageUrl || (p.image_ref ? `https://www.domuspartes.it/immagini/${p.image_ref}` : '');
   const isAvailable = stock > 0;
 
@@ -704,6 +736,13 @@ function getProductMeta(p) {
     barcode,
     discountFamily,
     maxDiscount,
+    purchaseCost,
+    purchaseDiscount,
+    supplierName,
+    lastPurchaseDate,
+    marginEur,
+    marginPct,
+    marginAtMaxDisc,
     imageUrl,
     isAvailable
   };
@@ -731,27 +770,34 @@ function renderProductsSection(container) {
   const pf = HubState.productFilters;
 
   container.innerHTML = `
-    <!-- KPI BANNER CATALOGO -->
-    <div class="kpi-grid" style="margin-bottom:20px;">
+    <!-- KPI BANNER CATALOGO COMPATTO CON MARGINI -->
+    <div class="kpi-grid" style="margin-bottom:12px;">
       <div class="kpi-card">
         <span class="label">Articoli Disponibili</span>
         <span class="value" style="color:var(--green);">${availableArticles.toLocaleString('it-IT')}</span>
-        <span class="trend">su ${totalArticles.toLocaleString('it-IT')} articoli totali a catalogo</span>
+        <span class="trend">su ${totalArticles.toLocaleString('it-IT')} totali a catalogo</span>
       </div>
       <div class="kpi-card">
-        <span class="label">Pezzi in Giacenza Totale</span>
+        <span class="label">Pezzi in Giacenza</span>
         <span class="value">${totalStockUnits.toLocaleString('it-IT')} PZ</span>
-        <span class="trend">Disponibilità reale magazzino</span>
-      </div>
-      <div class="kpi-card">
-        <span class="label">Marche Gestite</span>
-        <span class="value" style="color:var(--blue);">${brands.length}</span>
-        <span class="trend">Produttori e partner ufficiali</span>
+        <span class="trend">Disponibilità reale</span>
       </div>
       <div class="kpi-card">
         <span class="label">Valore Giacenza (Listino)</span>
         <span class="value">${euro(totalStockValue)}</span>
-        <span class="trend">Prezzo Listino VEN1</span>
+        <span class="trend">Listino VEN1</span>
+      </div>
+      <div class="kpi-card">
+        <span class="label">Margine Medio Stimato</span>
+        <span class="value" style="color:var(--blue);">
+          ${(() => {
+            const withMargin = metas.filter(m => m.marginPct !== null && !isNaN(m.marginPct));
+            if (!withMargin.length) return '—';
+            const avg = withMargin.reduce((s, m) => s + m.marginPct, 0) / withMargin.length;
+            return '+' + avg.toFixed(1) + '%';
+          })()}
+        </span>
+        <span class="trend">Margine medio su acquisti/listino</span>
       </div>
     </div>
 
@@ -856,14 +902,27 @@ function renderProductsSection(container) {
           Mostrati <strong id="prodFilteredCount" style="color:var(--ink);">0</strong> articoli filtrati su <strong>${totalArticles.toLocaleString('it-IT')}</strong> totali
           <span id="prodAvailabilityIndicator" style="margin-left:8px; font-size:0.75rem; color:var(--green); font-weight:700;"></span>
         </div>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span>Per pagina:</span>
-          <select id="prodPageSizeSelect" style="padding:4px 8px; border-radius:6px; border:1px solid var(--line); font-size:0.8rem;">
-            <option value="25" ${pf.pageSize === 25 ? 'selected' : ''}>25</option>
-            <option value="50" ${pf.pageSize === 50 ? 'selected' : ''}>50</option>
-            <option value="100" ${pf.pageSize === 100 ? 'selected' : ''}>100</option>
-            <option value="200" ${pf.pageSize === 200 ? 'selected' : ''}>200</option>
-          </select>
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span>Ordina:</span>
+            <select id="prodSortBySelect" style="padding:3px 6px; border-radius:6px; border:1px solid var(--line); font-size:0.75rem;">
+              <option value="DEFAULT" ${pf.sortBy === 'DEFAULT' ? 'selected' : ''}>Codice (Default)</option>
+              <option value="MARGIN_DESC" ${pf.sortBy === 'MARGIN_DESC' ? 'selected' : ''}>Margine % (più alto)</option>
+              <option value="MARGIN_ASC" ${pf.sortBy === 'MARGIN_ASC' ? 'selected' : ''}>Margine % (più basso)</option>
+              <option value="PRICE_DESC" ${pf.sortBy === 'PRICE_DESC' ? 'selected' : ''}>Prezzo Listino (dal più alto)</option>
+              <option value="PRICE_ASC" ${pf.sortBy === 'PRICE_ASC' ? 'selected' : ''}>Prezzo Listino (dal più basso)</option>
+              <option value="STOCK_DESC" ${pf.sortBy === 'STOCK_DESC' ? 'selected' : ''}>Giacenza (dal più alto)</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span>Per pagina:</span>
+            <select id="prodPageSizeSelect" style="padding:3px 6px; border-radius:6px; border:1px solid var(--line); font-size:0.75rem;">
+              <option value="25" ${pf.pageSize === 25 ? 'selected' : ''}>25</option>
+              <option value="50" ${pf.pageSize === 50 ? 'selected' : ''}>50</option>
+              <option value="100" ${pf.pageSize === 100 ? 'selected' : ''}>100</option>
+              <option value="200" ${pf.pageSize === 200 ? 'selected' : ''}>200</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -872,18 +931,20 @@ function renderProductsSection(container) {
         <table class="hub-table" id="hubProductsTable">
           <thead>
             <tr>
-              <th style="min-width:110px;">Codice Art.</th>
-              <th style="min-width:240px;">Descrizione</th>
-              <th style="min-width:130px;">Marca</th>
-              <th style="min-width:180px;">Settore / Macro / Famiglia</th>
-              <th style="min-width:130px;">Classe / Gruppo</th>
-              <th style="min-width:100px; text-align:right;">Listino</th>
-              <th style="min-width:110px; text-align:center;">Disponibile</th>
-              <th style="min-width:110px;">Ubicazione</th>
-              <th style="min-width:130px;">Barcode EAN</th>
-              <th style="min-width:110px; text-align:center;">Classe Sconto</th>
-              <th style="min-width:110px; text-align:center;">Sconto Max</th>
-              <th style="min-width:70px; text-align:center;">Dettaglio</th>
+              <th style="min-width:105px;">Codice Art.</th>
+              <th style="min-width:220px;">Descrizione</th>
+              <th style="min-width:100px;">Marca</th>
+              <th style="min-width:150px;">Settore / Macro / Famiglia</th>
+              <th style="min-width:110px;">Classe / Gruppo</th>
+              <th style="min-width:85px; text-align:right;">Listino</th>
+              <th style="min-width:85px; text-align:right; color:#0284c7;" title="Ultimo costo netto di acquisto da scheda contabile o carico fornitore">Costo Acq.</th>
+              <th style="min-width:90px; text-align:center; color:#059669;" title="Margine commerciale in percentuale su listino di vendita">Margine %</th>
+              <th style="min-width:85px; text-align:center;">Disponibile</th>
+              <th style="min-width:85px;">Ubicazione</th>
+              <th style="min-width:110px;">Barcode EAN</th>
+              <th style="min-width:85px; text-align:center;">Cl. Sconto</th>
+              <th style="min-width:75px; text-align:center;">Sc. Max</th>
+              <th style="min-width:50px; text-align:center;">Dett.</th>
             </tr>
           </thead>
           <tbody id="hubProductsTbody">
@@ -911,6 +972,7 @@ function renderProductsSection(container) {
   const classSelect = document.getElementById('prodFilterClass');
   const groupSelect = document.getElementById('prodFilterGroup');
   const pageSizeSelect = document.getElementById('prodPageSizeSelect');
+  const sortBySelect = document.getElementById('prodSortBySelect');
   const btnReset = document.getElementById('btnResetProdFilters');
   const btnReload = document.getElementById('btnReloadProducts');
   const btnExport = document.getElementById('btnExportProductsCsv');
@@ -1105,6 +1167,20 @@ function applyProductFilters() {
     return true;
   });
 
+  // Ordinamento avanzato (Margini, Prezzo, Giacenza)
+  const sortMode = pf.sortBy || 'DEFAULT';
+  if (sortMode === 'MARGIN_DESC') {
+    filtered.sort((a, b) => (b.marginPct !== null ? b.marginPct : -9999) - (a.marginPct !== null ? a.marginPct : -9999));
+  } else if (sortMode === 'MARGIN_ASC') {
+    filtered.sort((a, b) => (a.marginPct !== null ? a.marginPct : 9999) - (b.marginPct !== null ? b.marginPct : 9999));
+  } else if (sortMode === 'PRICE_DESC') {
+    filtered.sort((a, b) => b.price - a.price);
+  } else if (sortMode === 'PRICE_ASC') {
+    filtered.sort((a, b) => a.price - b.price);
+  } else if (sortMode === 'STOCK_DESC') {
+    filtered.sort((a, b) => b.stock - a.stock);
+  }
+
   lastFilteredProducts = filtered;
 
   if (countEl) countEl.textContent = filtered.length.toLocaleString('it-IT');
@@ -1198,6 +1274,26 @@ function applyProductFilters() {
         <td style="text-align:right; font-weight:800; color:var(--ink);">
           ${euro(m.price)}
         </td>
+        <td style="text-align:right; font-weight:700; color:#0284c7;">
+          ${m.purchaseCost > 0 ? euro(m.purchaseCost) : '<span style="color:var(--muted); font-size:0.75rem;">—</span>'}
+        </td>
+        <td style="text-align:center;">
+          ${(() => {
+            if (m.marginPct === null || isNaN(m.marginPct)) {
+              return '<span style="color:var(--muted); font-size:0.75rem;">—</span>';
+            }
+            let cls = 'high';
+            let dot = '🟢 ';
+            if (m.marginPct < 15) {
+              cls = 'low';
+              dot = '🔴 ';
+            } else if (m.marginPct < 30) {
+              cls = 'mid';
+              dot = '🟡 ';
+            }
+            return `<span class="badge-margin ${cls}" title="Margine: € ${euro(m.marginEur)} (+${m.marginPct.toFixed(1)}%)">${dot}${m.marginPct.toFixed(1)}%</span>`;
+          })()}
+        </td>
         <td style="text-align:center;">
           <span class="badge-stock ${m.isAvailable ? 'in-stock' : 'out-of-stock'}">
             ${m.isAvailable ? '✅ ' : ''}${m.stock.toLocaleString('it-IT')} PZ
@@ -1286,30 +1382,64 @@ window.showProductDetailModal = function(code) {
           </div>
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:16px; margin-bottom:18px;">
-          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:12px;">
-            <div style="font-size:0.7rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Marca</div>
-            <div style="font-size:1rem; font-weight:800; color:var(--ink); margin-top:2px;">${escapeHtml(m.brand || '—')}</div>
+        <!-- BLOCCO SINTESI RAPIDA COMPATTA -->
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:14px;">
+          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:10px;">
+            <div style="font-size:0.68rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Marca</div>
+            <div style="font-size:0.95rem; font-weight:800; color:var(--ink); margin-top:2px;">${escapeHtml(m.brand || '—')}</div>
           </div>
 
-          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:12px;">
-            <div style="font-size:0.7rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Listino Prezzi VEN1</div>
-            <div style="font-size:1.1rem; font-weight:900; color:var(--blue); margin-top:2px;">${euro(m.price)}</div>
+          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:10px;">
+            <div style="font-size:0.68rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Listino Prezzi VEN1</div>
+            <div style="font-size:1.05rem; font-weight:900; color:var(--blue); margin-top:2px;">${euro(m.price)}</div>
           </div>
 
-          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:12px;">
-            <div style="font-size:0.7rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Giacenza Disponibile</div>
-            <div style="font-size:1.1rem; font-weight:900; color:${m.isAvailable ? 'var(--green)' : 'var(--muted)'}; margin-top:2px;">
+          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:10px;">
+            <div style="font-size:0.68rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Giacenza Disponibile</div>
+            <div style="font-size:1.05rem; font-weight:900; color:${m.isAvailable ? 'var(--green)' : 'var(--muted)'}; margin-top:2px;">
               ${m.stock.toLocaleString('it-IT')} PZ
             </div>
           </div>
 
-          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:12px;">
-            <div style="font-size:0.7rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Ubicazione Scaffale</div>
-            <div style="font-size:1rem; font-weight:800; color:#1d4ed8; margin-top:2px;">
+          <div style="background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:10px;">
+            <div style="font-size:0.68rem; font-weight:750; color:var(--muted); text-transform:uppercase;">Ubicazione Scaffale</div>
+            <div style="font-size:0.95rem; font-weight:800; color:#1d4ed8; margin-top:2px;">
               ${m.location ? `📍 ${escapeHtml(m.location)}` : '—'}
             </div>
           </div>
+        </div>
+
+        <!-- BOX ANALISI MARGINALITÀ & COSTI DI ACQUISTO -->
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="color:#166534; font-size:0.85rem;">📊 Analisi Economica & Marginalità</strong>
+            ${m.marginPct !== null ? `<span class="badge-margin ${m.marginPct >= 30 ? 'high' : (m.marginPct >= 15 ? 'mid' : 'low')}" style="font-size:0.8rem;">Margine Listino: +${m.marginPct.toFixed(1)}%</span>` : ''}
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; font-size:0.80rem;">
+            <div>
+              <span style="color:#4b5563; font-size:0.72rem; display:block;">Listino Vendita:</span>
+              <strong style="font-size:0.95rem; color:#0f172a;">${euro(m.price)}</strong>
+            </div>
+            <div>
+              <span style="color:#4b5563; font-size:0.72rem; display:block;">Ultimo Costo Acquisto:</span>
+              <strong style="font-size:0.95rem; color:#0284c7;">${m.purchaseCost > 0 ? euro(m.purchaseCost) : 'Non registrato'}</strong>
+            </div>
+            <div>
+              <span style="color:#4b5563; font-size:0.72rem; display:block;">Margine Unitario (€):</span>
+              <strong style="font-size:0.95rem; color:${m.marginEur > 0 ? '#166534' : '#991b1b'};">${m.marginEur > 0 ? euro(m.marginEur) : '—'}</strong>
+            </div>
+            <div>
+              <span style="color:#4b5563; font-size:0.72rem; display:block;">Margine a Sconto Max (${m.maxDiscount || 0}%):</span>
+              <strong style="font-size:0.95rem; color:${(m.marginAtMaxDisc !== null && m.marginAtMaxDisc < 0) ? '#dc2626' : '#166534'};">
+                ${m.marginAtMaxDisc !== null ? (m.marginAtMaxDisc < 0 ? `⚠️ Sottocosto (${m.marginAtMaxDisc.toFixed(1)}%)` : `+${m.marginAtMaxDisc.toFixed(1)}%`) : '—'}
+              </strong>
+            </div>
+          </div>
+          ${m.supplierName || m.lastPurchaseDate ? `
+            <div style="font-size:0.72rem; color:#6b7280; margin-top:8px; border-top:1px dashed #cbd5e1; padding-top:4px;">
+              Fornitore Ultimo Carico: <strong>${escapeHtml(m.supplierName || '—')}</strong> • Data Carico: <strong>${escapeHtml(m.lastPurchaseDate || '—')}</strong>
+            </div>
+          ` : ''}
         </div>
 
         <!-- DETTAGLI CLASSIFICAZIONE E SCONTO -->
