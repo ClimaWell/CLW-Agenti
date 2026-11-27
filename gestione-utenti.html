@@ -578,9 +578,10 @@
           </select>
         </div>
         <div id="colAgentSelect" style="display: none;">
-          <label class="field-label">Codice Agente Plus 2000</label>
-          <select id="selectAgentCode" class="field-select">
-            <option value="">Nessun agente collegato (Generico)</option>
+          <label class="field-label" style="color:#0284c7;">👤 Codice Agente Plus 2000 *</label>
+          <input type="text" id="inputAgentCodeManual" class="field-input" placeholder="Codice Agente Plus (es. 788, 217) o seleziona sotto" style="border-color:#0284c7; font-weight:700; margin-bottom:6px;">
+          <select id="selectAgentCode" class="field-select" style="border-color:#0284c7;" onchange="if(this.value) document.getElementById('inputAgentCodeManual').value = this.value;">
+            <option value="">Caricamento rete agenti in corso...</option>
           </select>
         </div>
       </div>
@@ -657,9 +658,12 @@
       handleRoleChange();
     });
 
+    let agentsList = [];
+
     async function loadInitialData() {
-      // 1. Carica lista clienti Plus 2000 per il select
+      // 1. Carica lista clienti e agenti Plus 2000 per i menu di selezione
       loadCustomersList();
+      loadAgentsList();
 
       // 2. Carica utenti
       await fetchUsers();
@@ -690,6 +694,50 @@
           const loc = [c.city, c.province ? `(${c.province})` : ''].filter(Boolean).join(' ');
           return `<option value="${escapeHtml(code)}">${escapeHtml(code)} - ${escapeHtml(name)} ${loc ? '• ' + escapeHtml(loc) : ''}</option>`;
         }).join('');
+    }
+
+    async function loadAgentsList() {
+      try {
+        if (window.ClwData && typeof window.ClwData.getAgents === 'function') {
+          agentsList = await window.ClwData.getAgents({ forceRefresh: true });
+        }
+      } catch (err) {
+        console.warn('Errore lettura anagrafiche agenti:', err);
+      }
+      populateAgentDropdown();
+    }
+
+    function populateAgentDropdown(selectedCode) {
+      const sel = document.getElementById('selectAgentCode');
+      if (!sel) return;
+
+      const known = [
+        { code: '788', name: 'Federico Micozzi' },
+        { code: '217', name: 'Francesco Pontrelli' },
+        { code: '1216', name: 'Francesco Poli' },
+        { code: 'ADM01', name: 'Amministrazione Climawell' },
+        { code: 'MAG01', name: 'Operatore Magazzino' }
+      ];
+
+      const map = new Map();
+      known.forEach(k => map.set(String(k.code).trim(), k.name));
+      (agentsList || []).forEach(a => {
+        if (a && a.code) {
+          const c = String(a.code).trim();
+          map.set(c, a.name || `Agente ${c}`);
+        }
+      });
+
+      if (selectedCode && !map.has(String(selectedCode).trim())) {
+        map.set(String(selectedCode).trim(), `Agente ${selectedCode}`);
+      }
+
+      let html = '<option value="">-- Seleziona Agente da Plus 2000 --</option>';
+      for (const [code, name] of map.entries()) {
+        const isSel = selectedCode && String(selectedCode).trim() === code ? 'selected' : '';
+        html += `<option value="${escapeHtml(code)}" ${isSel}>${escapeHtml(code)} - ${escapeHtml(name)}</option>`;
+      }
+      sel.innerHTML = html;
     }
 
     async function fetchUsers() {
@@ -863,7 +911,10 @@
       document.getElementById('inputPassword').value = '';
       document.getElementById('inputFullName').value = '';
       document.getElementById('selectRole').value = 'cliente_b2b';
+      if (document.getElementById('inputCustomerCodeManual')) document.getElementById('inputCustomerCodeManual').value = '';
       document.getElementById('selectCustomerCode').value = '';
+      if (document.getElementById('inputAgentCodeManual')) document.getElementById('inputAgentCodeManual').value = '';
+      populateAgentDropdown();
       document.getElementById('selectAgentCode').value = '';
       document.getElementById('chkActive').checked = true;
       document.getElementById('chkCanOrders').checked = true;
@@ -894,8 +945,15 @@
       handleRoleChange();
 
       if (u.role === 'cliente_b2b') {
+        if (document.getElementById('inputCustomerCodeManual')) {
+          document.getElementById('inputCustomerCodeManual').value = u.agent_code || '';
+        }
         document.getElementById('selectCustomerCode').value = u.agent_code || '';
       } else {
+        if (document.getElementById('inputAgentCodeManual')) {
+          document.getElementById('inputAgentCodeManual').value = u.agent_code || '';
+        }
+        populateAgentDropdown(u.agent_code);
         document.getElementById('selectAgentCode').value = u.agent_code || '';
       }
 
@@ -925,7 +983,9 @@
         const selCode = document.getElementById('selectCustomerCode')?.value;
         agentCode = manualCode || selCode || (username.match(/^\d+$/) ? username : null);
       } else {
-        agentCode = document.getElementById('selectAgentCode').value || null;
+        const manualAgent = document.getElementById('inputAgentCodeManual')?.value.trim();
+        const selAgent = document.getElementById('selectAgentCode')?.value;
+        agentCode = manualAgent || selAgent || null;
       }
 
       if (!username || !name) {
