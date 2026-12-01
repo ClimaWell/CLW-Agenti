@@ -35,7 +35,7 @@
     orderProdBrand: 'ALL',
     orderProdOnlyStock: true,
     orderProdResults: [],
-    cart: [], // [{ code, description, brand, um, listPrice, qty, discount, discount2, maxDiscount, stock }]
+    cart: [], // [{ code, description, brand, um, listPrice, qty, discount, discount2, discount3, maxDiscount, stock }]
     paymentMethod: 'Ri.Ba. 60 gg. f.m.',
     validityDays: 30,
     notes: '',
@@ -160,21 +160,36 @@
     }
   }
 
+  function parseDiscVal(raw) {
+    const cleaned = String(raw ?? '').trim().replace(',', '.');
+    if (!cleaned) return 0;
+    const n = parseFloat(cleaned);
+    if (!Number.isFinite(n)) return 0;
+    return Math.min(99.99, Math.max(0, Math.round(n * 100) / 100));
+  }
+
+  function calcEffectiveDiscount(d1, d2, d3) {
+    const f = (1 - (Number(d1) || 0) / 100) * (1 - (Number(d2) || 0) / 100) * (1 - (Number(d3) || 0) / 100);
+    return Math.round((1 - f) * 10000) / 100;
+  }
+
   function lineNetTotal(it) {
-    const q = Number(it.qty) || 0;
-    const p = Number(it.listPrice) || 0;
-    const d1 = Number(it.discount) || 0;
-    const d2 = Number(it.discount2) || 0;
-    return q * p * (1 - d1 / 100) * (1 - d2 / 100);
+    const q = Number(it.qty ?? it.quantity) || 0;
+    const p = Number(it.listPrice ?? it.list_price ?? it.unit_price) || 0;
+    const d1 = Number(it.discount ?? it.discount_1) || 0;
+    const d2 = Number(it.discount2 ?? it.discount_2) || 0;
+    const d3 = Number(it.discount3 ?? it.discount_3) || 0;
+    return q * p * (1 - d1 / 100) * (1 - d2 / 100) * (1 - d3 / 100);
   }
 
   function formatDiscLabel(it) {
-    const d1 = Number(it.discount) || 0;
-    const d2 = Number(it.discount2) || 0;
-    if (d1 && d2) return `-${d1}% +${d2}%`;
-    if (d1) return `-${d1}%`;
-    if (d2) return `-${d2}%`;
-    return '';
+    const parts = [
+      Number(it.discount ?? it.discount_1) || 0,
+      Number(it.discount2 ?? it.discount_2) || 0,
+      Number(it.discount3 ?? it.discount_3) || 0
+    ].filter(v => v > 0);
+    if (!parts.length) return '';
+    return `-${parts.join('+')}%`;
   }
 
   function calcCartTotals() {
@@ -991,7 +1006,7 @@
       btn.onclick = () => { changeCartQty(btn.dataset.qtyDec, -1); renderOrderStep2(); };
     });
     wrap.querySelectorAll('[data-edit-line]').forEach(btn => {
-      btn.onclick = () => openLineEditSheet(btn.dataset.editLine);
+      btn.onclick = () => openLineEditSheet(btn.dataset.editLine, { focusDiscount: true });
     });
   }
 
@@ -1009,6 +1024,7 @@
         qty: 1,
         discount: 0,
         discount2: 0,
+        discount3: 0,
         maxDiscount: Number(p.max_discount) || 60,
         stock: Number(p.stock_qty) || 0
       });
@@ -1027,13 +1043,14 @@
     saveDraft();
   }
 
-  // ---------------- SHEET MODIFICA RIGA (QUANTITÀ & SCONTO A CASCATA SENZA QWERTY) ----------------
-  function openLineEditSheet(code) {
+  // ---------------- SHEET MODIFICA RIGA (QUANTITÀ & 3 FINESTRE GRANDI SCONTO) ----------------
+  function openLineEditSheet(code, opts = {}) {
     const item = State.cart.find(it => it.code === code);
     if (!item) return;
 
-    const presets = [0, 10, 20, 30, 40, 50].filter(d => d <= (item.maxDiscount || 60));
-    const presets2 = [0, 5, 10, 15];
+    const d1Val = Number(item.discount) > 0 ? String(item.discount) : '';
+    const d2Val = Number(item.discount2) > 0 ? String(item.discount2) : '';
+    const d3Val = Number(item.discount3) > 0 ? String(item.discount3) : '';
     const host = $('mSheetHost');
     host.innerHTML = `
       <div class="m-sheet-backdrop" id="mLineSheetActive">
@@ -1046,75 +1063,144 @@
             <button type="button" class="m-clear-btn" id="mCloseLineSheet">✕</button>
           </div>
           <div class="m-sheet-body">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
               <span>Listino: <strong>${fmtEur(item.listPrice)}</strong></span>
-              <span style="color:#15803d; font-weight:800;" id="mLineNetPreview">Netto: ${fmtEur(lineNetTotal(item))}</span>
+              <span style="color:#15803d; font-weight:900; font-size:1rem;" id="mLineNetPreview">Tot: ${fmtEur(lineNetTotal(item))}</span>
             </div>
 
             <div class="m-field">
+              <div class="m-disc-head">
+                <label>Sconti a cascata % (3 finestre rapide)</label>
+                <button type="button" class="m-disc-clear" id="mDiscClearBtn">✕ Azzera</button>
+              </div>
+              <div class="m-disc-grid">
+                <div class="m-disc-col">
+                  <span>Sc. 1 %</span>
+                  <input id="mLineDisc1Inp" class="m-disc-input" type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0" value="${esc(d1Val)}">
+                </div>
+                <div class="m-disc-plus">+</div>
+                <div class="m-disc-col">
+                  <span>Sc. 2 %</span>
+                  <input id="mLineDisc2Inp" class="m-disc-input" type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="0" value="${esc(d2Val)}">
+                </div>
+                <div class="m-disc-plus">+</div>
+                <div class="m-disc-col">
+                  <span>Sc. 3 %</span>
+                  <input id="mLineDisc3Inp" class="m-disc-input" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="0" value="${esc(d3Val)}">
+                </div>
+              </div>
+              <div id="mDiscSummaryBox" class="m-disc-summary"></div>
+            </div>
+
+            <div class="m-field" style="margin-bottom:${State.cart.length > 1 ? '10px' : '0'};">
               <label>Quantità (${esc(item.um)})</label>
               <div style="display:flex; gap:8px; align-items:center;">
-                <button type="button" class="m-btn" id="mLineQtyMinus" style="width:48px; height:44px; font-size:1.2rem;">−</button>
-                <input id="mLineQtyInp" type="number" inputmode="decimal" step="any" min="0.01" value="${item.qty}" style="text-align:center; font-weight:800;">
-                <button type="button" class="m-btn" id="mLineQtyPlus" style="width:48px; height:44px; font-size:1.2rem;">+</button>
+                <button type="button" class="m-btn" id="mLineQtyMinus" style="width:52px; height:48px; font-size:1.3rem;">−</button>
+                <input id="mLineQtyInp" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="${item.qty}" style="text-align:center; font-weight:900; font-size:1.15rem; height:48px;">
+                <button type="button" class="m-btn" id="mLineQtyPlus" style="width:52px; height:48px; font-size:1.3rem;">+</button>
               </div>
             </div>
 
-            <div class="m-field">
-              <label>Sconto 1 % (Max ${item.maxDiscount || 60}%)</label>
-              <div class="m-chips" style="padding-top:2px; margin-bottom:8px;">
-                ${presets.map(d => `<button type="button" class="m-chip ${Number(item.discount) === d ? 'active' : ''}" data-disc-preset="${d}">-${d}%</button>`).join('')}
-              </div>
-              <input id="mLineDiscInp" type="number" inputmode="decimal" step="any" min="0" max="${item.maxDiscount || 60}" value="${item.discount || 0}">
-            </div>
-
-            <div class="m-field" style="margin-bottom:0;">
-              <label>Sconto Extra / Cascata % (opzionale)</label>
-              <div class="m-chips" style="padding-top:2px; margin-bottom:8px;">
-                ${presets2.map(d => `<button type="button" class="m-chip ${Number(item.discount2 || 0) === d ? 'active' : ''}" data-disc2-preset="${d}">+${d}%</button>`).join('')}
-              </div>
-              <input id="mLineDisc2Inp" type="number" inputmode="decimal" step="any" min="0" max="50" value="${item.discount2 || 0}">
-            </div>
+            ${State.cart.length > 1 ? `
+              <button type="button" class="m-btn" id="mApplyDiscAllBtn" style="width:100%; border-color:var(--brand-light); color:var(--brand); background:#f0f9ff;">
+                📋 Applica questi 3 sconti a tutte le ${State.cart.length} righe
+              </button>
+            ` : ''}
           </div>
           <div class="m-sheet-foot">
             <button type="button" class="m-btn danger" id="mLineDeleteBtn">🗑️ Rimuovi</button>
-            <button type="button" class="m-btn primary grow" id="mLineSaveBtn">✓ Conferma</button>
+            <button type="button" class="m-btn primary grow lg" id="mLineSaveBtn">✓ Conferma</button>
           </div>
         </div>
       </div>
     `;
 
     const qtyInp = $('mLineQtyInp');
-    const discInp = $('mLineDiscInp');
+    const disc1Inp = $('mLineDisc1Inp');
     const disc2Inp = $('mLineDisc2Inp');
-    const updatePreview = () => {
-      const q = Number(qtyInp.value) || 0;
-      const d1 = Math.min(item.maxDiscount || 60, Math.max(0, Number(discInp.value) || 0));
-      const d2 = Math.min(50, Math.max(0, Number(disc2Inp.value) || 0));
-      $('mLineNetPreview').textContent = `Netto: ${fmtEur(q * item.listPrice * (1 - d1 / 100) * (1 - d2 / 100))}`;
+    const disc3Inp = $('mLineDisc3Inp');
+    const summaryBox = $('mDiscSummaryBox');
+
+    const parseQty = () => {
+      const n = parseFloat(String(qtyInp.value ?? '').trim().replace(',', '.'));
+      return Number.isFinite(n) && n > 0 ? n : 0;
     };
 
-    qtyInp.oninput = updatePreview;
-    discInp.oninput = updatePreview;
-    disc2Inp.oninput = updatePreview;
-    $('mLineQtyMinus').onclick = () => { qtyInp.value = Math.max(1, (Number(qtyInp.value) || 1) - 1); updatePreview(); };
-    $('mLineQtyPlus').onclick = () => { qtyInp.value = (Number(qtyInp.value) || 0) + 1; updatePreview(); };
-    host.querySelectorAll('[data-disc-preset]').forEach(b => {
-      b.onclick = () => {
-        discInp.value = b.dataset.discPreset;
-        host.querySelectorAll('[data-disc-preset]').forEach(x => x.classList.remove('active'));
-        b.classList.add('active');
-        updatePreview();
-      };
+    const updatePreview = () => {
+      const q = parseQty();
+      const d1 = parseDiscVal(disc1Inp.value);
+      const d2 = parseDiscVal(disc2Inp.value);
+      const d3 = parseDiscVal(disc3Inp.value);
+      const unitNet = item.listPrice * (1 - d1 / 100) * (1 - d2 / 100) * (1 - d3 / 100);
+      const totNet = q * unitNet;
+      const eff = calcEffectiveDiscount(d1, d2, d3);
+      $('mLineNetPreview').textContent = `Tot: ${fmtEur(totNet)}`;
+      const overMax = item.maxDiscount && eff > item.maxDiscount;
+      summaryBox.classList.toggle('warn', Boolean(overMax));
+      summaryBox.innerHTML = `
+        <span>${overMax ? '⚠️' : '🏷️'} Effettivo: <strong>-${eff.toFixed(2).replace('.', ',')}%</strong>${overMax ? ` (max ${item.maxDiscount}%)` : ''}</span>
+        <span>Unit.: <strong>${fmtEur(unitNet)}</strong></span>
+      `;
+    };
+
+    const commitAndClose = () => {
+      const q = parseQty();
+      item.qty = q > 0 ? Math.round(q * 100) / 100 : 1;
+      item.discount = parseDiscVal(disc1Inp.value);
+      item.discount2 = parseDiscVal(disc2Inp.value);
+      item.discount3 = parseDiscVal(disc3Inp.value);
+      saveDraft();
+      closeSheet();
+      renderOrderTab();
+    };
+
+    [disc1Inp, disc2Inp, disc3Inp, qtyInp].forEach(el => {
+      el.oninput = updatePreview;
+      el.onfocus = () => { try { el.select(); } catch {} };
     });
-    host.querySelectorAll('[data-disc2-preset]').forEach(b => {
-      b.onclick = () => {
-        disc2Inp.value = b.dataset.disc2Preset;
-        host.querySelectorAll('[data-disc2-preset]').forEach(x => x.classList.remove('active'));
-        b.classList.add('active');
-        updatePreview();
+
+    disc1Inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); disc2Inp.focus(); } };
+    disc2Inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); disc3Inp.focus(); } };
+    disc3Inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); commitAndClose(); } };
+    qtyInp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); commitAndClose(); } };
+
+    $('mDiscClearBtn').onclick = () => {
+      disc1Inp.value = '';
+      disc2Inp.value = '';
+      disc3Inp.value = '';
+      updatePreview();
+      disc1Inp.focus();
+    };
+
+    $('mLineQtyMinus').onclick = () => {
+      const cur = parseQty() || 1;
+      qtyInp.value = String(Math.max(1, Math.round((cur - 1) * 100) / 100));
+      updatePreview();
+    };
+    $('mLineQtyPlus').onclick = () => {
+      const cur = parseQty() || 0;
+      qtyInp.value = String(Math.round((cur + 1) * 100) / 100);
+      updatePreview();
+    };
+
+    if ($('mApplyDiscAllBtn')) {
+      $('mApplyDiscAllBtn').onclick = () => {
+        const d1 = parseDiscVal(disc1Inp.value);
+        const d2 = parseDiscVal(disc2Inp.value);
+        const d3 = parseDiscVal(disc3Inp.value);
+        const q = parseQty();
+        item.qty = q > 0 ? Math.round(q * 100) / 100 : 1;
+        State.cart.forEach(row => {
+          row.discount = d1;
+          row.discount2 = d2;
+          row.discount3 = d3;
+        });
+        saveDraft();
+        closeSheet();
+        renderOrderTab();
+        showToast(`Sconto ${formatDiscLabel(item) || '0%'} applicato a tutte le righe`);
       };
-    });
+    }
 
     $('mCloseLineSheet').onclick = closeSheet;
     $('mLineSheetActive').onclick = e => { if (e.target.id === 'mLineSheetActive') closeSheet(); };
@@ -1124,14 +1210,12 @@
       closeSheet();
       renderOrderTab();
     };
-    $('mLineSaveBtn').onclick = () => {
-      item.qty = Math.max(0.01, Number(qtyInp.value) || 1);
-      item.discount = Math.min(item.maxDiscount || 60, Math.max(0, Number(discInp.value) || 0));
-      item.discount2 = Math.min(50, Math.max(0, Number(disc2Inp.value) || 0));
-      saveDraft();
-      closeSheet();
-      renderOrderTab();
-    };
+    $('mLineSaveBtn').onclick = commitAndClose;
+
+    updatePreview();
+    if (opts.focusDiscount) {
+      disc1Inp.focus();
+    }
   }
 
   function renderOrderStep3() {
@@ -1263,7 +1347,7 @@
           um: it.um
         },
         qty: it.qty,
-        discounts: [Number(it.discount) || 0, Number(it.discount2) || 0, 0, 0],
+        discounts: [Number(it.discount) || 0, Number(it.discount2) || 0, Number(it.discount3) || 0, 0],
         extraDiscount: 0,
         markup: 0,
         net: lineNetTotal(it)
@@ -1374,7 +1458,7 @@
           const desc = it.description || '';
           const qty = Number(it.qty || it.quantity) || 1;
           const lp = Number(it.listPrice ?? it.list_price ?? it.unit_price) || 0;
-          const dLbl = formatDiscLabel(it) || (it.discount_1 ? `-${it.discount_1}%` : '—');
+          const dLbl = formatDiscLabel(it) || '—';
           const net = it.line_total ?? it.total ?? lineNetTotal(it);
           return `<tr><td><strong>${esc(code)}</strong></td><td>${esc(desc)}</td><td class="num">${qty}</td><td class="num">${fmtEur(lp)}</td><td class="num">${esc(dLbl)}</td><td class="num"><strong>${fmtEur(net)}</strong></td></tr>`;
         }).join('')}

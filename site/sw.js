@@ -1,4 +1,4 @@
-const CACHE = 'offerte-agenti-v70';
+const CACHE = 'offerte-agenti-v71';
 const ASSETS = [
   '/',
   '/index.html',
