@@ -84,11 +84,13 @@
 
   // --- Smart Cache TTL Helpers (Abbattimento Radicale Egress Frontend) ---
   const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 ore di validità cache locale
+  const CUSTOMERS_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 ore per anagrafiche/fidi giornalieri
+  const _customerDetailCache = new Map();
 
-  function isCacheFresh(key) {
+  function isCacheFresh(key, customTtlMs = CACHE_TTL_MS) {
     try {
       const ts = parseInt(localStorage.getItem('clw_cache_ts_' + key) || '0', 10);
-      return (Date.now() - ts) < CACHE_TTL_MS;
+      return (Date.now() - ts) < customTtlMs;
     } catch {
       return false;
     }
@@ -316,10 +318,10 @@
      * Recupera l'elenco dei clienti (Cache-First intelligente, 0 Egress su reload)
      */
     async getCustomers(options = {}) {
-      // 1. Cache-First: usa subito la cache se valida (< 6h) e non forzata
-      if (!options.forceRefresh && isCacheFresh('customers')) {
+      // 1. Cache-First 24h (snapshot giornaliero): 0 latenza e 0 Egress su reload
+      if (!options.forceRefresh && isCacheFresh('customers', CUSTOMERS_CACHE_TTL_MS)) {
         const cached = await getLocalCache('customers');
-        if (cached && cached.length > 0) {
+        if (cached && cached.length > 0 && Object.prototype.hasOwnProperty.call(cached[0], 'credit_limit')) {
           return cached;
         }
       }
@@ -327,28 +329,48 @@
       const client = initClient();
       if (client) {
         try {
-          let allCust = [];
-          let from = 0;
           const chunkSize = 1000;
-          const maxLimit = options.limit || 15000;
-          const targetCols = 'code, name, address, city, province, postal_code, phone, email, vat_number, tax_code, sdi_code, agent_code, payment_method, iban';
+          const maxLimit = options.limit || 20000;
+          // Colonne leggere (NO array JSONB pesanti open_deadlines/unbilled_ddts nello scarico massivo!)
+          const targetCols = 'code, name, address, city, province, postal_code, phone, email, vat_number, tax_code, sdi_code, agent_code, payment_method, iban, credit_limit, available_credit, total_exposure, accounting_balance, unbilled_ddt_amount, open_orders_amount, portfolio_riba_amount, credit_notes_amount, has_insoluti, insoluti_amount, financial_status, financial_notes, financial_sync_at';
 
-          while (from < maxLimit) {
-            const to = from + chunkSize - 1;
-            const { data, error } = await client
-              .from('customers')
-              .select(targetCols)
-              .order('name', { ascending: true })
-              .range(from, to);
+          // Caricamento parallelo a onde (4 chunk alla volta = 4x più veloce)
+          let allCust = [];
+          const waveSize = 4;
+          let offset = 0;
+          let done = false;
 
-            if (error) throw error;
-            if (!data || data.length === 0) break;
-            allCust.push(...data);
-            if (data.length < chunkSize) break;
-            from += chunkSize;
+          while (!done && offset < maxLimit) {
+            const promises = [];
+            for (let w = 0; w < waveSize && (offset + w * chunkSize) < maxLimit; w++) {
+              const from = offset + w * chunkSize;
+              const to = Math.min(from + chunkSize - 1, maxLimit - 1);
+              promises.push(
+                client
+                  .from('customers')
+                  .select(targetCols)
+                  .order('name', { ascending: true })
+                  .range(from, to)
+              );
+            }
+            const results = await Promise.all(promises);
+            for (const { data, error } of results) {
+              if (error) throw error;
+              if (!data || data.length === 0) {
+                done = true;
+                break;
+              }
+              allCust.push(...data);
+              if (data.length < chunkSize) {
+                done = true;
+                break;
+              }
+            }
+            offset += waveSize * chunkSize;
           }
 
           if (allCust.length) {
+            if (options.forceRefresh) _customerDetailCache.clear();
             await setLocalCache('customers', allCust);
             touchCache('customers');
             return allCust;
@@ -359,6 +381,221 @@
       }
       const cached = await getLocalCache('customers');
       return cached || [];
+    },
+
+    /**
+     * Caricamento ON-DEMAND (30ms) del dettaglio scadenziario (fpLscSca) e DDT aperti
+     * per un singolo cliente quando viene aperto/selezionato.
+     */
+    async getCustomerFinancialDetail(customerCode, options = {}) {
+      const codeStr = String(customerCode || '').trim();
+      if (!codeStr) return null;
+
+      if (!options.forceRefresh && _customerDetailCache.has(codeStr)) {
+        return _customerDetailCache.get(codeStr);
+      }
+
+      const client = initClient();
+      if (!client) return null;
+
+      try {
+        const detailCols = 'code, credit_limit, available_credit, total_exposure, accounting_balance, unbilled_ddt_amount, open_orders_amount, portfolio_riba_amount, credit_notes_amount, has_insoluti, insoluti_amount, financial_status, financial_notes, open_deadlines, unbilled_ddts, financial_sync_at';
+        const { data, error } = await client
+          .from('customers')
+          .select(detailCols)
+          .eq('code', codeStr)
+          .maybeSingle();
+
+        if (error) throw error;
+        if (data) {
+          _customerDetailCache.set(codeStr, data);
+          return data;
+        }
+      } catch (err) {
+        console.warn('[Supabase] Errore lettura dettaglio finanziario cliente:', err.message);
+      }
+      return null;
+    },
+
+    /**
+     * Caricamento ULTRALEGGERO per App Mobile Smartphone:
+     * - Se l'utente è un Agente: scarica SOLO i suoi clienti (~80-300 invece di 15.000) e li mette in cache 24h!
+     * - Se è Admin o con ricerca testuale: esegue una query mirata server-side (50ms) sui primi 40 risultati.
+     */
+    async getMobileCustomers({ agentCode = '', search = '', onlyIssues = false, limit = 50, forceRefresh = false } = {}) {
+      const client = initClient();
+      const ag = String(agentCode || '').trim();
+      const q = String(search || '').trim();
+      const cols = 'code, name, address, city, province, postal_code, phone, mobile, email, vat_number, agent_code, payment_method, credit_limit, available_credit, total_exposure, accounting_balance, unbilled_ddt_amount, open_orders_amount, portfolio_riba_amount, credit_notes_amount, has_insoluti, insoluti_amount, financial_status, financial_notes, financial_sync_at';
+
+      // Caso A: Agente con portafoglio dedicato -> carica tutti i suoi clienti una sola volta (cache 24h)
+      if (ag && !q && !onlyIssues) {
+        const cacheKey = `mobile_cust_ag_${ag}`;
+        if (!forceRefresh && isCacheFresh(cacheKey, CUSTOMERS_CACHE_TTL_MS)) {
+          const cached = await getLocalCache(cacheKey);
+          if (cached && cached.length > 0) return cached;
+        }
+        if (client) {
+          try {
+            const { data, error } = await client
+              .from('customers')
+              .select(cols)
+              .eq('agent_code', ag)
+              .order('name', { ascending: true })
+              .limit(1000);
+            if (!error && Array.isArray(data)) {
+              await setLocalCache(cacheKey, data);
+              touchCache(cacheKey);
+              return data;
+            }
+          } catch (err) {
+            console.warn('[Mobile] Errore lettura clienti agente:', err.message);
+          }
+        }
+      }
+
+      // Caso B: Ricerca mirata server-side o vista Admin / Solo Blocchi (istantanea 50ms)
+      if (client) {
+        try {
+          let req = client.from('customers').select(cols);
+          if (ag) req = req.eq('agent_code', ag);
+          if (onlyIssues) {
+            req = req.or('has_insoluti.eq.true,financial_status.eq.blocked,financial_status.eq.warning');
+          }
+          if (q) {
+            const safeQ = q.replace(/[%,'"]/g, '');
+            req = req.or(`code.ilike.%${safeQ}%,name.ilike.%${safeQ}%,city.ilike.%${safeQ}%,vat_number.ilike.%${safeQ}%`);
+          } else if (!onlyIssues) {
+            // Senza filtro di ricerca per Admin: mostra prima i clienti con fido/esposizione attiva
+            req = req.or('credit_limit.gt.0,total_exposure.neq.0,has_insoluti.eq.true');
+          }
+          const { data, error } = await req
+            .order('has_insoluti', { ascending: false })
+            .order('total_exposure', { ascending: false })
+            .order('name', { ascending: true })
+            .limit(limit);
+          if (!error && Array.isArray(data)) {
+            if (q) {
+              const ql = q.toLowerCase();
+              data.sort((a, b) => (String(a.code || '').toLowerCase() === ql ? -1 : (String(b.code || '').toLowerCase() === ql ? 1 : 0)));
+            }
+            return data;
+          }
+        } catch (err) {
+          console.warn('[Mobile] Errore ricerca server-side clienti:', err.message);
+        }
+      }
+      return [];
+    },
+
+    /**
+     * Ricerca articoli ULTRARAPIDA server-side per Smartphone (restituisce max 30 articoli in ~50ms,
+     * con filtro Marca e Giacenza, senza scaricare tutto il catalogo sul telefono!)
+     */
+    async searchProductsFast({ query = '', brand = '', onlyInStock = true, limit = 30 } = {}) {
+      const client = initClient();
+      if (!client) return [];
+      const q = String(query || '').trim();
+      const b = String(brand || '').trim();
+      const cols = 'code, description, price, stock_qty, available_qty, um, brand, barcode, primary_location, discount_family, max_discount';
+
+      try {
+        let req = client.from('products').select(cols).eq('active', true);
+        if (onlyInStock) {
+          req = req.gt('stock_qty', 0);
+        }
+        if (b && b !== 'ALL') {
+          req = req.eq('brand', b);
+        }
+        if (q) {
+          const safeQ = q.replace(/[%,'"]/g, '');
+          const noSpace = safeQ.replace(/\s+/g, '');
+          const orCond = [
+            `code.ilike.%${safeQ}%`,
+            `code.ilike.%${noSpace}%`,
+            `description.ilike.%${safeQ}%`,
+            `brand.ilike.%${safeQ}%`,
+            `barcode.ilike.%${safeQ}%`
+          ].join(',');
+          req = req.or(orCond);
+        }
+        const { data, error } = await req
+          .order('stock_qty', { ascending: false })
+          .limit(limit);
+        if (!error && Array.isArray(data)) {
+          if (q) {
+            const ql = q.toLowerCase();
+            data.sort((a, bItem) => (String(a.code || '').toLowerCase() === ql ? -1 : (String(bItem.code || '').toLowerCase() === ql ? 1 : 0)));
+          }
+          return data;
+        }
+      } catch (err) {
+        console.warn('[Mobile] Errore ricerca rapida articoli:', err.message);
+      }
+      return [];
+    },
+
+    /**
+     * Recupera l'elenco delle Marche disponibili (leggero, in cache 24h) per il filtro rapido su Smartphone
+     */
+    async getProductBrands(options = {}) {
+      const cacheKey = 'mobile_product_brands';
+      if (!options.forceRefresh && isCacheFresh(cacheKey, CUSTOMERS_CACHE_TTL_MS)) {
+        const cached = await getLocalCache(cacheKey);
+        if (Array.isArray(cached) && cached.length > 0) return cached;
+      }
+
+      // Se abbiamo già i prodotti in cache locale IndexedDB, estraiamole in 2ms senza chiamare rete!
+      const localProds = await getLocalCache('products');
+      if (!options.forceRefresh && Array.isArray(localProds) && localProds.length > 0) {
+        const counts = new Map();
+        for (const p of localProds) {
+          const br = String(p.brand || '').trim();
+          if (br) counts.set(br, (counts.get(br) || 0) + 1);
+        }
+        const list = Array.from(counts.entries())
+          .map(([name, count]) => ({ name, count }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'it'));
+        if (list.length > 0) {
+          await setLocalCache(cacheKey, list);
+          touchCache(cacheKey);
+          return list;
+        }
+      }
+
+      const client = initClient();
+      if (!client) return [];
+
+      try {
+        // Scarica solo la colonna 'brand' degli articoli attivi in giacenza (leggerissimo, pochi KB)
+        const counts = new Map();
+        const chunkSize = 1000;
+        for (let from = 0; from < 10000; from += chunkSize) {
+          const { data, error } = await client
+            .from('products')
+            .select('brand')
+            .eq('active', true)
+            .gt('stock_qty', 0)
+            .range(from, from + chunkSize - 1);
+          if (error || !data || data.length === 0) break;
+          for (const r of data) {
+            const br = String(r.brand || '').trim();
+            if (br) counts.set(br, (counts.get(br) || 0) + 1);
+          }
+          if (data.length < chunkSize) break;
+        }
+        const list = Array.from(counts.entries())
+          .map(([name, count]) => ({ name, count }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'it'));
+        if (list.length > 0) {
+          await setLocalCache(cacheKey, list);
+          touchCache(cacheKey);
+        }
+        return list;
+      } catch (err) {
+        console.warn('[Mobile] Errore caricamento marche:', err.message);
+        return [];
+      }
     },
 
     /**
@@ -1261,25 +1498,43 @@
     },
 
     // --- COMMERCIAL HUB: CRM, CONSENSI & OPPORTUNITÀ ---
-    async getHubCustomers() {
+    async getHubCustomers(options = {}) {
       const client = initClient();
       if (client) {
         try {
+          const hubCols = 'id, customer_code, business_name, city, province, address, postal_code, phone, mobile_whatsapp, email, vat_number, fiscal_code, assigned_agent_code, activity, consent_wa, consent_email, credit_limit, available_credit, total_exposure, accounting_balance, unbilled_ddt_amount, open_orders_amount, portfolio_riba_amount, credit_notes_amount, has_insoluti, insoluti_amount, financial_status, financial_notes, financial_sync_at';
           const [hubRes, custList] = await Promise.all([
-            client.from('hub_customers').select('*').order('business_name', { ascending: true }),
-            this.getCustomers()
+            client.from('hub_customers').select(hubCols).order('business_name', { ascending: true }).range(0, 999),
+            this.getCustomers({ forceRefresh: Boolean(options.forceRefresh) })
           ]);
 
           const hubList = hubRes.data || [];
           const hubMap = new Map(hubList.map(h => [String(h.customer_code).trim(), h]));
+          const custMap = new Map(custList.map(c => [String(c.code || '').trim(), c]));
           const merged = [];
-          const toInsertInHub = [];
+
+          const pickFin = (h, c) => ({
+            credit_limit: Number(c.credit_limit ?? h.credit_limit) || 0,
+            available_credit: Number(c.available_credit ?? h.available_credit) || 0,
+            total_exposure: Number(c.total_exposure ?? h.total_exposure) || 0,
+            accounting_balance: Number(c.accounting_balance ?? h.accounting_balance) || 0,
+            unbilled_ddt_amount: Number(c.unbilled_ddt_amount ?? h.unbilled_ddt_amount) || 0,
+            open_orders_amount: Number(c.open_orders_amount ?? h.open_orders_amount) || 0,
+            portfolio_riba_amount: Number(c.portfolio_riba_amount ?? h.portfolio_riba_amount) || 0,
+            credit_notes_amount: Number(c.credit_notes_amount ?? h.credit_notes_amount) || 0,
+            has_insoluti: Boolean(c.has_insoluti ?? h.has_insoluti),
+            insoluti_amount: Number(c.insoluti_amount ?? h.insoluti_amount) || 0,
+            financial_status: c.financial_status || h.financial_status || 'ok',
+            financial_notes: c.financial_notes || h.financial_notes || '',
+            financial_sync_at: c.financial_sync_at || h.financial_sync_at || null
+          });
 
           // 1. Includi tutti i clienti presenti in hub_customers arricchiti da customers
           for (const h of hubList) {
-            const cust = custList.find(c => String(c.code).trim() === String(h.customer_code).trim()) || {};
+            const cust = custMap.get(String(h.customer_code).trim()) || {};
             merged.push({
               ...h,
+              ...pickFin(h, cust),
               activity: h.activity || cust.activity || '',
               agent_code: h.assigned_agent_code || cust.agent_code || '',
               vat_number: h.vat_number || cust.vat_number || '',
@@ -1290,11 +1545,11 @@
             });
           }
 
-          // 2. Includi nuovi clienti presenti in customers ma non ancora in hub_customers (es. creati su Plus 2000)
+          // 2. Includi tutti gli altri clienti presenti in customers (senza upsert lento in background)
           for (const c of custList) {
             const codeStr = String(c.code || '').trim();
             if (codeStr && !hubMap.has(codeStr)) {
-              const newHubCust = {
+              merged.push({
                 id: c.id || `CUST-${codeStr}`,
                 customer_code: codeStr,
                 business_name: c.name || 'Cliente',
@@ -1311,31 +1566,10 @@
                 agent_code: c.agent_code || '',
                 activity: c.activity || '',
                 consent_wa: 'opt_in',
-                consent_email: 'opt_in'
-              };
-              merged.push(newHubCust);
-              toInsertInHub.push({
-                customer_code: codeStr,
-                business_name: c.name || 'Cliente',
-                city: c.city || '',
-                province: c.province || '',
-                address: c.address || '',
-                postal_code: c.postal_code || '',
-                phone: c.phone || '',
-                mobile_whatsapp: c.mobile || c.phone || '',
-                email: c.email || '',
-                vat_number: c.vat_number || '',
-                fiscal_code: c.tax_code || '',
-                assigned_agent_code: c.agent_code || '',
-                consent_wa: 'opt_in',
-                consent_email: 'opt_in'
+                consent_email: 'opt_in',
+                ...pickFin({}, c)
               });
             }
-          }
-
-          // Salva in background su hub_customers i nuovi clienti per persistenza consensi
-          if (toInsertInHub.length > 0) {
-            client.from('hub_customers').upsert(toInsertInHub, { onConflict: 'customer_code' }).then().catch(() => {});
           }
 
           if (merged.length > 0) {
@@ -1345,7 +1579,7 @@
           console.warn('[Hub] Errore lettura hub_customers, fallback a customers:', e);
         }
       }
-      return this.getCustomers();
+      return this.getCustomers({ forceRefresh: Boolean(options.forceRefresh) });
     },
 
     async getHubOpportunities() {

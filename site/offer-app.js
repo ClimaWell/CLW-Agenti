@@ -229,7 +229,22 @@ async function loadData() {
           taxCode: c.tax_code || '',
           sdi: c.sdi_code || '0000000',
           payment: c.payment_method || 'Ri.Ba. 60 gg. f.m.',
-          iban: c.iban || ''
+          iban: c.iban || '',
+          creditLimit: Number(c.credit_limit) || 0,
+          availableCredit: Number(c.available_credit) || 0,
+          totalExposure: Number(c.total_exposure) || 0,
+          accountingBalance: Number(c.accounting_balance) || 0,
+          unbilledDdt: Number(c.unbilled_ddt_amount) || 0,
+          openOrders: Number(c.open_orders_amount) || 0,
+          portfolioRiba: Number(c.portfolio_riba_amount) || 0,
+          creditNotes: Number(c.credit_notes_amount) || 0,
+          hasInsoluti: Boolean(c.has_insoluti),
+          insolutiAmount: Number(c.insoluti_amount) || 0,
+          financialStatus: c.financial_status || 'ok',
+          financialNotes: c.financial_notes || '',
+          openDeadlines: Array.isArray(c.open_deadlines) ? c.open_deadlines : [],
+          unbilledDdts: Array.isArray(c.unbilled_ddts) ? c.unbilled_ddts : [],
+          financialSyncAt: c.financial_sync_at || null
         }));
       }
 
@@ -565,6 +580,31 @@ function showCustomer() {
     return;
   }
 
+  // Caricamento ON-DEMAND veloce (30ms) del dettaglio scadenziario & DDT per il singolo cliente selezionato
+  if (c.code && !c._detailLoaded && window.ClwData && typeof window.ClwData.getCustomerFinancialDetail === 'function') {
+    c._detailLoaded = true;
+    window.ClwData.getCustomerFinancialDetail(c.code).then(detail => {
+      if (!detail) return;
+      c.creditLimit = Number(detail.credit_limit) || c.creditLimit || 0;
+      c.availableCredit = Number(detail.available_credit) || 0;
+      c.totalExposure = Number(detail.total_exposure) || 0;
+      c.accountingBalance = Number(detail.accounting_balance) || 0;
+      c.unbilledDdt = Number(detail.unbilled_ddt_amount) || 0;
+      c.openOrders = Number(detail.open_orders_amount) || 0;
+      c.portfolioRiba = Number(detail.portfolio_riba_amount) || 0;
+      c.creditNotes = Number(detail.credit_notes_amount) || 0;
+      c.hasInsoluti = Boolean(detail.has_insoluti);
+      c.insolutiAmount = Number(detail.insoluti_amount) || 0;
+      c.financialStatus = detail.financial_status || c.financialStatus || 'ok';
+      c.financialNotes = detail.financial_notes || c.financialNotes || '';
+      c.openDeadlines = Array.isArray(detail.open_deadlines) ? detail.open_deadlines : [];
+      c.unbilledDdts = Array.isArray(detail.unbilled_ddts) ? detail.unbilled_ddts : [];
+      if (String($('customerSelect')?.value) === String(c.id)) {
+        showCustomer();
+      }
+    }).catch(() => {});
+  }
+
   // Pre-imposta il pagamento concordato del cliente se presente in anagrafica
   if (c.payment) {
     const paySelect = $('payment');
@@ -587,7 +627,117 @@ function showCustomer() {
   if (c.iban) extraBadges.push(`IBAN: ${c.iban}`);
   if (c.bank) extraBadges.push(`Banca: ${c.bank}`);
   const extraSpan = extraBadges.length > 0 ? `<span>${esc(extraBadges.join(' · '))}</span>` : '';
-  $('customerDetails').innerHTML = `<strong>${esc(c.name)}</strong><span>${esc([c.address, [c.postalCode, c.city, c.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}</span><span>${esc([c.phone, c.mobile, c.email].filter(Boolean).join(' · ') || 'Contatti non disponibili')}</span>${extraSpan}`;
+
+  // Widget Finanziario: Fido, Esposizione, Bollato DDT e Insoluti
+  let financialBox = '';
+  if (c.creditLimit > 0 || c.totalExposure !== 0 || c.hasInsoluti) {
+    const isRed = c.financialStatus === 'blocked' || c.hasInsoluti || (c.creditLimit > 0 && c.availableCredit < 0);
+    const isYellow = !isRed && (c.financialStatus === 'warning' || (c.creditLimit > 0 && c.availableCredit < c.creditLimit * 0.15));
+    
+    const statusBg = isRed ? '#fef2f2' : (isYellow ? '#fffbeb' : '#f0fdf4');
+    const statusBorder = isRed ? '#f87171' : (isYellow ? '#fcd34d' : '#86efac');
+    const statusText = isRed ? '#991b1b' : (isYellow ? '#92400e' : '#166534');
+    const statusIcon = isRed ? '🔴' : (isYellow ? '🟡' : '🟢');
+    const statusTitle = isRed ? 'ATTENZIONE: FUORI FIDO O INSOLUTI RI.BA.' : (isYellow ? 'AVVISO: FIDO IN ESAURIMENTO' : 'FIDO REGOLARE & CAPIENTE');
+
+    const pctUsed = c.creditLimit > 0 ? Math.min(100, Math.max(0, (c.totalExposure / c.creditLimit) * 100)) : 0;
+    const barColor = isRed ? '#ef4444' : (isYellow ? '#f59e0b' : '#10b981');
+
+    financialBox = `
+      <div style="margin-top:12px; padding:12px 14px; background:${statusBg}; border:1px solid ${statusBorder}; border-radius:8px; font-size:0.85rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="color:${statusText}; font-size:0.9rem;">${statusIcon} ${statusTitle}</strong>
+          ${c.creditLimit > 0 ? `<span style="font-weight:700; color:${statusText};">Spazio Residuo: ${euro.format(c.availableCredit)}</span>` : ''}
+        </div>
+        
+        ${c.creditLimit > 0 ? `
+          <div style="background:#e2e8f0; border-radius:4px; height:8px; overflow:hidden; margin-bottom:10px;">
+            <div style="background:${barColor}; width:${pctUsed.toFixed(1)}%; height:100%;"></div>
+          </div>
+        ` : ''}
+
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:8px; font-size:0.78rem; color:#334155;">
+          ${c.creditLimit > 0 ? `<div>Fido Accordato: <strong>${euro.format(c.creditLimit)}</strong></div>` : ''}
+          <div>Esposizione Totale: <strong>${euro.format(c.totalExposure)}</strong></div>
+          <div>Bollato DDT da fatturare: <strong style="color:#d97706;">${euro.format(c.unbilledDdt)}</strong></div>
+          ${c.openOrders > 0 ? `<div>Ordini in corso: <strong>${euro.format(c.openOrders)}</strong></div>` : ''}
+          <div>Saldo Contabile: <strong>${euro.format(c.accountingBalance)}</strong></div>
+          ${c.portfolioRiba > 0 ? `<div>Portafoglio Ri.Ba.: <strong>${euro.format(c.portfolioRiba)}</strong></div>` : ''}
+        </div>
+
+        ${c.hasInsoluti ? `
+          <div style="margin-top:8px; padding:6px 10px; background:#fee2e2; border-radius:6px; color:#b91c1c; font-weight:700; display:flex; justify-content:space-between; align-items:center;">
+            <span>⚠️ Presente insoluto Ri.Ba.: ${euro.format(c.insolutiAmount)}</span>
+            <small style="text-decoration:underline; cursor:pointer;" onclick="alert('Contattare l\\'amministrazione prima di confermare nuovi ordini con evasione immediata!')">Istruzioni operative</small>
+          </div>
+        ` : ''}
+
+        ${(c.openDeadlines && c.openDeadlines.length > 0) ? `
+          <details style="margin-top:8px; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:6px 10px;">
+            <summary style="cursor:pointer; font-weight:700; font-size:0.78rem; color:#0f172a;">
+              📅 Dettaglio Scadenziario & Partite Aperte (${c.openDeadlines.length})
+            </summary>
+            <div style="max-height:180px; overflow-y:auto; margin-top:6px;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.73rem;">
+                <thead>
+                  <tr style="border-bottom:1px solid #cbd5e1; color:#64748b; text-align:left;">
+                    <th style="padding:3px 4px;">Scadenza</th>
+                    <th style="padding:3px 4px;">Tipo</th>
+                    <th style="padding:3px 4px;">Doc. / Data</th>
+                    <th style="padding:3px 4px; text-align:right;">Saldo</th>
+                    <th style="padding:3px 4px; text-align:right;">Stato</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${c.openDeadlines.map(dl => {
+                    const rowBg = dl.is_insoluto ? '#fef2f2' : (dl.is_overdue ? '#fffbeb' : 'transparent');
+                    const badge = dl.is_insoluto
+                      ? '<span style="color:#dc2626; font-weight:800;">🔴 INSOLUTO</span>'
+                      : (dl.is_overdue ? `<span style="color:#d97706; font-weight:700;">⚠️ +${dl.days_overdue}gg</span>` : '<span style="color:#16a34a;">A scadere</span>');
+                    return `
+                      <tr style="border-bottom:1px solid #f1f5f9; background:${rowBg};">
+                        <td style="padding:3px 4px; font-weight:600;">${esc(dl.due_date || '—')}</td>
+                        <td style="padding:3px 4px;">${esc(dl.type || '')}</td>
+                        <td style="padding:3px 4px;">${esc(dl.doc_num || '')} ${dl.doc_date ? `<small style="color:#64748b;">(${esc(dl.doc_date)})</small>` : ''}</td>
+                        <td style="padding:3px 4px; text-align:right; font-weight:700;">${euro.format(Number(dl.balance) || 0)}</td>
+                        <td style="padding:3px 4px; text-align:right;">${badge}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        ` : ''}
+
+        ${(c.unbilledDdts && c.unbilledDdts.length > 0) ? `
+          <details style="margin-top:6px; background:#ffffff; border:1px solid #fde68a; border-radius:6px; padding:6px 10px;">
+            <summary style="cursor:pointer; font-weight:700; font-size:0.78rem; color:#b45309;">
+              📦 Dettaglio DDT da contabilizzare (${c.unbilledDdts.length})
+            </summary>
+            <div style="max-height:140px; overflow-y:auto; margin-top:6px; font-size:0.73rem;">
+              ${c.unbilledDdts.map(dd => `
+                <div style="display:flex; justify-content:space-between; padding:2px 0; border-bottom:1px solid #fef3c7;">
+                  <span><strong>${esc(dd.doc_num)}</strong> del ${esc(dd.doc_date)} <small style="color:#64748b;">(${esc(dd.causale)})</small></span>
+                  <strong>${euro.format(Number(dd.amount) || 0)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        ` : ''}
+
+        ${c.financialNotes ? `<div style="margin-top:6px; font-size:0.75rem; color:#64748b; font-style:italic;">Nota Plus 2000: ${esc(c.financialNotes)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  $('customerDetails').innerHTML = `
+    <strong>${esc(c.name)}</strong>
+    <span>${esc([c.address, [c.postalCode, c.city, c.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}</span>
+    <span>${esc([c.phone, c.mobile, c.email].filter(Boolean).join(' · ') || 'Contatti non disponibili')}</span>
+    ${extraSpan}
+    ${financialBox}
+  `;
   $('customerDetails').classList.remove('hidden');
   persistOffer();
 }

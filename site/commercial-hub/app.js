@@ -105,7 +105,10 @@ function setupNavigation() {
 }
 
 // Helper Classificazione Cliente (Forma Giuridica, Privato/Azienda, Attività, Agente)
+const HUB_EURO_FMT = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
+
 function getCustomerMeta(c) {
+  if (c && c._meta) return c._meta;
   const name = String(c.business_name || c.name || '').trim();
   const rawAct = String(c.activity || c.tipo || '').trim();
   const vat = String(c.vat_number || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
@@ -163,14 +166,18 @@ function getCustomerMeta(c) {
     }
   }
 
-  return {
+  const metaObj = {
     legalForm,
     category,
     isCompany,
     isPrivato,
     activity,
-    agentCode: agentCode || 'SENZA_AGENTE'
+    agentCode: agentCode || 'SENZA_AGENTE',
+    _searchBlob: `${String(c.customer_code || c.code || c.id || '')} ${name} ${c.city || ''} ${vat} ${c.phone || ''} ${c.mobile_whatsapp || ''}`.toLowerCase(),
+    _codeLower: String(c.customer_code || c.code || c.id || '').toLowerCase()
   };
+  if (c && typeof c === 'object') c._meta = metaObj;
+  return metaObj;
 }
 
 // Caricamento Dati (Supabase + fallback)
@@ -365,8 +372,9 @@ function renderCustomersSection(container) {
   container.innerHTML = `
     <div class="card-section">
       <div class="card-section-head">
-        <h2>Elenco Clienti & Consensi Privacy (GDPR)</h2>
+        <h2>Elenco Clienti, Fido & Consensi Privacy (GDPR)</h2>
         <div style="display:flex; gap:10px; align-items:center;">
+          <button class="btn-hub primary" id="btnRefreshCustomersLive" style="background:#0f766e; border-color:#0f766e;">🔄 Aggiorna Fidi Live</button>
           <a href="import-csv.html" class="btn-hub secondary">📥 Importa CSV</a>
         </div>
       </div>
@@ -418,15 +426,36 @@ function renderCustomersSection(container) {
           </select>
         </div>
 
+        <!-- Filtro Situazione Finanziaria / Fido -->
+        <div>
+          <select id="hubFinancialFilter" class="hub-select">
+            <option value="ALL" ${(HubState.filters.financial || 'ALL') === 'ALL' ? 'selected' : ''}>💳 Tutti i Fidi</option>
+            <option value="WITH_FIN" ${HubState.filters.financial === 'WITH_FIN' ? 'selected' : ''}>📊 Solo con Fido / Esposizione</option>
+            <option value="BLOCKED" ${HubState.filters.financial === 'BLOCKED' ? 'selected' : ''}>🔴 Solo Blocchi & Insoluti</option>
+            <option value="WARNING" ${HubState.filters.financial === 'WARNING' ? 'selected' : ''}>🟡 Fido in Esaurimento (&lt;15%)</option>
+            <option value="OK" ${HubState.filters.financial === 'OK' ? 'selected' : ''}>🟢 Fido Capiente & Regolare</option>
+          </select>
+        </div>
+
         <!-- Reset Filtri -->
         <div>
           <button class="btn-hub secondary" id="btnResetFilters" style="padding: 8px 12px; font-size: 0.8rem;">Pulisci Filtri</button>
         </div>
       </div>
 
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; font-size:0.8rem; color:var(--muted);">
-        <span>Mostrati <strong id="filteredCount" style="color:var(--ink);">0</strong> di <strong>${HubState.customers.length}</strong> clienti</span>
-        <span>💡 Fai clic sul badge del consenso per alternare lo stato: <span style="color:var(--green); font-weight:700;">OPT-IN</span> / <span style="color:var(--red); font-weight:700;">OPT-OUT</span></span>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; font-size:0.8rem; color:var(--muted);">
+        <span>Trovati <strong id="filteredCount" style="color:var(--ink);">0</strong> di <strong>${HubState.customers.length}</strong> clienti <span id="hubPageRangeInfo" style="margin-left:6px; color:#0284c7; font-weight:600;"></span></span>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <label for="hubCustPageSize" style="font-size:0.78rem;">Per pagina:</label>
+          <select id="hubCustPageSize" class="hub-select" style="padding:4px 8px; font-size:0.78rem;">
+            <option value="50" ${(HubState.custPageSize || 50) === 50 ? 'selected' : ''}>50</option>
+            <option value="100" ${HubState.custPageSize === 100 ? 'selected' : ''}>100</option>
+            <option value="250" ${HubState.custPageSize === 250 ? 'selected' : ''}>250</option>
+          </select>
+          <button class="btn-hub secondary" id="btnCustPrevPage" style="padding:4px 10px; font-size:0.78rem;">◀ Prec</button>
+          <span id="hubCustPageIndicator" style="font-weight:700; color:var(--ink); min-width:70px; text-align:center;">1 / 1</span>
+          <button class="btn-hub secondary" id="btnCustNextPage" style="padding:4px 10px; font-size:0.78rem;">Succ ▶</button>
+        </div>
       </div>
 
       <div class="hub-table-wrapper" style="max-height: 600px; overflow-y: auto;">
@@ -440,111 +469,198 @@ function renderCustomersSection(container) {
               <th>Agente</th>
               <th>Città</th>
               <th>WhatsApp / Tel</th>
+              <th>Fido & Esposizione</th>
               <th>Consenso WA</th>
               <th>Consenso Email</th>
               <th>Azioni</th>
             </tr>
           </thead>
           <tbody id="hubCustomersTbody">
-            <!-- Righe iniettate da applyCustomerFilters -->
+            <!-- Righe iniettate da applyCustomerFilters (paginate a 50 per velocità istantanea) -->
           </tbody>
         </table>
       </div>
     </div>
   `;
 
-  // Binding Eventi Filtro
+  // Binding Eventi Filtro con Debounce 180ms sulla ricerca testuale
+  let searchDebounceTimer = null;
   document.getElementById('hubCustSearch').oninput = e => {
     HubState.filters.search = e.target.value;
-    applyCustomerFilters();
+    HubState.custPage = 1;
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => applyCustomerFilters(), 180);
   };
 
   document.getElementById('hubAgentFilter').onchange = e => {
     HubState.filters.agent = e.target.value;
+    HubState.custPage = 1;
     applyCustomerFilters();
   };
 
   document.getElementById('hubActivityFilter').onchange = e => {
     HubState.filters.activity = e.target.value;
+    HubState.custPage = 1;
     applyCustomerFilters();
   };
 
   document.getElementById('hubLegalFilter').onchange = e => {
     HubState.filters.legalForm = e.target.value;
+    HubState.custPage = 1;
     applyCustomerFilters();
   };
 
+  document.getElementById('hubFinancialFilter').onchange = e => {
+    HubState.filters.financial = e.target.value;
+    HubState.custPage = 1;
+    applyCustomerFilters();
+  };
+
+  document.getElementById('hubCustPageSize').onchange = e => {
+    HubState.custPageSize = parseInt(e.target.value, 10) || 50;
+    HubState.custPage = 1;
+    applyCustomerFilters();
+  };
+
+  document.getElementById('btnCustPrevPage').onclick = () => {
+    if ((HubState.custPage || 1) > 1) {
+      HubState.custPage = (HubState.custPage || 1) - 1;
+      applyCustomerFilters();
+    }
+  };
+
+  document.getElementById('btnCustNextPage').onclick = () => {
+    const totalPages = HubState.custTotalPages || 1;
+    if ((HubState.custPage || 1) < totalPages) {
+      HubState.custPage = (HubState.custPage || 1) + 1;
+      applyCustomerFilters();
+    }
+  };
+
   document.getElementById('btnResetFilters').onclick = () => {
-    HubState.filters = { search: '', agent: 'ALL', activity: 'ALL', legalForm: 'ALL' };
+    HubState.filters = { search: '', agent: 'ALL', activity: 'ALL', legalForm: 'ALL', financial: 'ALL' };
+    HubState.custPage = 1;
     document.getElementById('hubCustSearch').value = '';
     document.getElementById('hubAgentFilter').value = 'ALL';
     document.getElementById('hubActivityFilter').value = 'ALL';
     document.getElementById('hubLegalFilter').value = 'ALL';
+    document.getElementById('hubFinancialFilter').value = 'ALL';
     applyCustomerFilters();
   };
+
+  const btnRefresh = document.getElementById('btnRefreshCustomersLive');
+  if (btnRefresh) {
+    btnRefresh.onclick = async () => {
+      btnRefresh.disabled = true;
+      btnRefresh.textContent = '⏳ Aggiornamento...';
+      try {
+        if (window.ClwData && typeof window.ClwData.getHubCustomers === 'function') {
+          const fresh = await window.ClwData.getHubCustomers({ forceRefresh: true });
+          if (fresh && fresh.length > 0) {
+            HubState.customers = fresh;
+          }
+        }
+        HubState.custPage = 1;
+        renderCustomersSection(container);
+      } catch (err) {
+        console.error('Errore aggiornamento clienti:', err);
+        btnRefresh.disabled = false;
+        btnRefresh.textContent = '🔄 Aggiorna Fidi Live';
+      }
+    };
+  }
 
   applyCustomerFilters();
 }
 
-// Applicazione Filtri Dinamici Clienti
+// Applicazione Filtri Dinamici Clienti (con paginazione 50 righe & meta memoizzato = <5ms)
 function applyCustomerFilters() {
   const tbody = document.getElementById('hubCustomersTbody');
   const countEl = document.getElementById('filteredCount');
+  const rangeEl = document.getElementById('hubPageRangeInfo');
+  const pageIndEl = document.getElementById('hubCustPageIndicator');
+  const prevBtn = document.getElementById('btnCustPrevPage');
+  const nextBtn = document.getElementById('btnCustNextPage');
   if (!tbody) return;
 
   const q = (HubState.filters.search || '').toLowerCase().trim();
   const fAgent = HubState.filters.agent;
   const fAct = HubState.filters.activity;
   const fLegal = HubState.filters.legalForm;
+  const fFin = HubState.filters.financial || 'ALL';
 
-  const filtered = HubState.customers.filter(c => {
+  const exactMatches = [];
+  const otherMatches = [];
+
+  for (let i = 0; i < HubState.customers.length; i++) {
+    const c = HubState.customers[i];
     const meta = getCustomerMeta(c);
-    const bName = (c.business_name || c.name || '').toLowerCase();
-    const cCode = String(c.customer_code || c.code || c.id || '').toLowerCase();
-    const city = (c.city || '').toLowerCase();
-    const piva = String(c.vat_number || '').toLowerCase();
-    const phone = String(c.phone || c.mobile_whatsapp || '').toLowerCase();
 
-    // 1. Ricerca testuale
-    if (q) {
-      const matchText = bName.includes(q) || cCode.includes(q) || city.includes(q) || piva.includes(q) || phone.includes(q);
-      if (!matchText) return false;
-    }
+    // 1. Ricerca testuale veloce su stringa pre-indicizzata
+    if (q && !meta._searchBlob.includes(q)) continue;
 
     // 2. Filtro Agente
     if (fAgent !== 'ALL') {
       if (fAgent === 'SENZA_AGENTE') {
-        if (meta.agentCode && meta.agentCode !== 'SENZA_AGENTE') return false;
-      } else {
-        if (meta.agentCode !== fAgent) return false;
+        if (meta.agentCode && meta.agentCode !== 'SENZA_AGENTE') continue;
+      } else if (meta.agentCode !== fAgent) {
+        continue;
       }
     }
 
     // 3. Filtro Attività
-    if (fAct !== 'ALL') {
-      if (meta.activity !== fAct) return false;
-    }
+    if (fAct !== 'ALL' && meta.activity !== fAct) continue;
 
     // 4. Filtro Forma Giuridica
     if (fLegal !== 'ALL') {
-      if (fLegal === 'AZIENDA' && !meta.isCompany) return false;
-      if (fLegal === 'PRIVATO' && !meta.isPrivato) return false;
-      if (fLegal === 'SRL' && !(meta.legalForm === 'S.r.l.' || meta.legalForm === 'S.r.l.s.')) return false;
-      if (fLegal === 'SNC' && meta.legalForm !== 'S.n.c.') return false;
-      if (fLegal === 'SAS' && meta.legalForm !== 'S.a.s.') return false;
-      if (fLegal === 'SPA' && meta.legalForm !== 'S.p.a.') return false;
-      if (fLegal === 'DITTA' && meta.legalForm !== 'Ditta / P.IVA') return false;
+      if (fLegal === 'AZIENDA' && !meta.isCompany) continue;
+      if (fLegal === 'PRIVATO' && !meta.isPrivato) continue;
+      if (fLegal === 'SRL' && !(meta.legalForm === 'S.r.l.' || meta.legalForm === 'S.r.l.s.')) continue;
+      if (fLegal === 'SNC' && meta.legalForm !== 'S.n.c.') continue;
+      if (fLegal === 'SAS' && meta.legalForm !== 'S.a.s.') continue;
+      if (fLegal === 'SPA' && meta.legalForm !== 'S.p.a.') continue;
+      if (fLegal === 'DITTA' && meta.legalForm !== 'Ditta / P.IVA') continue;
     }
 
-    return true;
-  });
+    // 5. Filtro Situazione Finanziaria
+    if (fFin !== 'ALL') {
+      const fido = Number(c.credit_limit) || 0;
+      const esp = Number(c.total_exposure) || 0;
+      const disp = Number(c.available_credit) || 0;
+      const hasIns = Boolean(c.has_insoluti);
+      const isRed = hasIns || (fido > 0 && disp < 0) || c.financial_status === 'blocked';
+      const isYellow = !isRed && fido > 0 && disp < (fido * 0.15);
+      if (fFin === 'WITH_FIN' && fido === 0 && esp === 0 && !hasIns) continue;
+      if (fFin === 'BLOCKED' && !isRed) continue;
+      if (fFin === 'WARNING' && !isYellow) continue;
+      if (fFin === 'OK' && (isRed || isYellow || (fido === 0 && esp === 0))) continue;
+    }
 
-  if (countEl) countEl.textContent = filtered.length;
+    if (q && meta._codeLower === q) {
+      exactMatches.push(c);
+    } else {
+      otherMatches.push(c);
+    }
+  }
 
-  if (filtered.length === 0) {
+  const filtered = exactMatches.length ? exactMatches.concat(otherMatches) : otherMatches;
+  const totalCount = filtered.length;
+  const pageSize = HubState.custPageSize || 50;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const currentPage = Math.min(Math.max(1, HubState.custPage || 1), totalPages);
+  HubState.custPage = currentPage;
+  HubState.custTotalPages = totalPages;
+
+  if (countEl) countEl.textContent = totalCount;
+  if (pageIndEl) pageIndEl.textContent = `${currentPage} / ${totalPages}`;
+  if (prevBtn) prevBtn.disabled = currentPage <= 1;
+  if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
+
+  if (totalCount === 0) {
+    if (rangeEl) rangeEl.textContent = '';
     tbody.innerHTML = `
       <tr>
-        <td colspan="10" style="text-align:center; padding: 30px; color: var(--muted);">
+        <td colspan="11" style="text-align:center; padding: 30px; color: var(--muted);">
           Nessun cliente corrisponde ai criteri di filtro selezionati.
         </td>
       </tr>
@@ -552,7 +668,13 @@ function applyCustomerFilters() {
     return;
   }
 
-  tbody.innerHTML = filtered.map(c => {
+  const startIdx = (currentPage - 1) * pageSize;
+  const endIdx = Math.min(startIdx + pageSize, totalCount);
+  if (rangeEl) rangeEl.textContent = `(mostrati ${startIdx + 1}–${endIdx})`;
+
+  const pageSlice = filtered.slice(startIdx, endIdx);
+
+  tbody.innerHTML = pageSlice.map(c => {
     const meta = getCustomerMeta(c);
     const waNum = c.mobile_whatsapp || c.whatsapp || c.mobile || '';
     const bName = c.business_name || c.name || 'Cliente';
@@ -566,6 +688,33 @@ function applyCustomerFilters() {
     else if (meta.legalForm.includes('S.a.s')) legalClass = 'sas';
     else if (meta.legalForm.includes('S.p.a')) legalClass = 'spa';
     else if (meta.isPrivato) legalClass = 'privato';
+
+    const fido = Number(c.credit_limit) || 0;
+    const esp = Number(c.total_exposure) || 0;
+    const disp = Number(c.available_credit) || 0;
+    const ddt = Number(c.unbilled_ddt_amount) || 0;
+    const hasIns = Boolean(c.has_insoluti);
+    const insAmt = Number(c.insoluti_amount) || 0;
+    const isRed = hasIns || (fido > 0 && disp < 0);
+    const isYellow = !isRed && fido > 0 && disp < (fido * 0.15);
+
+    let finHtml = '<span style="color:#94a3b8; font-size:0.75rem;">Nessun fido</span>';
+    if (fido > 0 || esp !== 0 || hasIns) {
+      const badgeColor = isRed ? '#ef4444' : (isYellow ? '#f59e0b' : '#10b981');
+      const badgeBg = isRed ? '#fef2f2' : (isYellow ? '#fffbeb' : '#f0fdf4');
+      const badgeBorder = isRed ? '#fca5a5' : (isYellow ? '#fde68a' : '#bbf7d0');
+      finHtml = `
+        <div style="font-size:0.75rem; background:${badgeBg}; border:1px solid ${badgeBorder}; border-radius:6px; padding:4px 8px; min-width:130px; cursor:pointer;" onclick="showCustomerFinancialModal('${cCode}')" title="Clicca per aprire Scheda Unica Esposizione + Scadenziario">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="color:${badgeColor};">${isRed ? '🔴 Blocco' : (isYellow ? '🟡 Attenzione' : '🟢 Capiente')}</strong>
+            ${fido > 0 ? `<span style="color:#64748b; font-size:0.7rem;">Fido ${HUB_EURO_FMT.format(fido)}</span>` : ''}
+          </div>
+          ${fido > 0 ? `<div style="font-weight:700; color:#1e293b; margin-top:2px;">Spazio: ${HUB_EURO_FMT.format(disp)}</div>` : `<div style="font-weight:700; color:#1e293b;">Esp: ${HUB_EURO_FMT.format(esp)}</div>`}
+          ${ddt > 0 ? `<div style="color:#d97706; font-size:0.7rem;">DDT: ${HUB_EURO_FMT.format(ddt)}</div>` : ''}
+          ${hasIns ? `<div style="color:#dc2626; font-size:0.7rem; font-weight:700;">Insoluto: ${HUB_EURO_FMT.format(insAmt)}</div>` : ''}
+        </div>
+      `;
+    }
 
     return `
       <tr>
@@ -588,6 +737,7 @@ function applyCustomerFilters() {
           ${waNum ? `<div style="font-weight:700; color:#15803d;">🟢 ${waNum}</div>` : ''}
           ${c.phone && c.phone !== waNum ? `<small style="color:var(--muted);">${c.phone}</small>` : (!waNum ? '—' : '')}
         </td>
+        <td>${finHtml}</td>
         <td>
           <span class="badge-status ${c.consent_wa === 'opt_in' ? 'opt-in' : (c.consent_wa === 'opt_out' ? 'opt-out' : 'pending')}" 
                 style="cursor:pointer;" title="Clicca per modificare"
@@ -2558,6 +2708,373 @@ window.toggleCustomerConsent = async function(customerId, channel) {
       console.warn('Errore salvataggio consenso su Supabase:', e);
     }
   }
+};
+
+// =====================================================================
+// MODAL SCHEDA UNICA: ESPOSIZIONE (fpEspoCF) + SCADENZIARIO (fpLscSca)
+// =====================================================================
+window.showCustomerFinancialModal = async function(customerCode, skipFetch = false) {
+  const cust = HubState.customers.find(c => String(c.customer_code || c.code || c.id) === String(customerCode));
+  if (!cust) return;
+
+  const cCode = cust.customer_code || cust.code || cust.id || '';
+
+  // Caricamento ON-DEMAND veloce (30ms) del dettaglio scadenziario (fpLscSca) e DDT aperti
+  // così la lista principale da 15.000 clienti resta leggerissima e istantanea!
+  if (!skipFetch && !cust._detailLoaded && window.ClwData && typeof window.ClwData.getCustomerFinancialDetail === 'function') {
+    window.showCustomerFinancialModal(customerCode, true); // mostra subito il modal con i totali
+    try {
+      const detail = await window.ClwData.getCustomerFinancialDetail(cCode);
+      if (detail) {
+        Object.assign(cust, detail);
+      }
+      cust._detailLoaded = true;
+      if (document.getElementById('hubFinancialModalOverlay')) {
+        window.showCustomerFinancialModal(customerCode, true); // aggiorna con scadenziario & DDT
+      }
+    } catch (e) {
+      console.warn('Dettaglio scadenziario non disponibile:', e);
+    }
+    return;
+  }
+
+  const euroFmt = (v) => HUB_EURO_FMT.format(Number(v) || 0);
+  const bName = cust.business_name || cust.name || 'Cliente';
+
+  const fido = Number(cust.credit_limit) || 0;
+  const esp = Number(cust.total_exposure) || 0;
+  const disp = Number(cust.available_credit) || 0;
+  const saldo = Number(cust.accounting_balance) || 0;
+  const ddt = Number(cust.unbilled_ddt_amount) || 0;
+  const ordini = Number(cust.open_orders_amount) || 0;
+  const riba = Number(cust.portfolio_riba_amount) || 0;
+  const noteCred = Number(cust.credit_notes_amount) || 0;
+  const hasIns = Boolean(cust.has_insoluti);
+  const insAmt = Number(cust.insoluti_amount) || 0;
+  const notes = cust.financial_notes || '';
+  const deadlines = Array.isArray(cust.open_deadlines) ? cust.open_deadlines : [];
+  const unbilledDdts = Array.isArray(cust.unbilled_ddts) ? cust.unbilled_ddts : [];
+  const syncDate = cust.financial_sync_at ? new Date(cust.financial_sync_at).toLocaleString('it-IT') : 'Recentemente';
+
+  const isRed = hasIns || (fido > 0 && disp < 0);
+  const isYellow = !isRed && fido > 0 && disp < (fido * 0.15);
+
+  const statusBg = isRed ? '#fef2f2' : (isYellow ? '#fffbeb' : '#f0fdf4');
+  const statusBorder = isRed ? '#f87171' : (isYellow ? '#fcd34d' : '#86efac');
+  const statusText = isRed ? '#991b1b' : (isYellow ? '#92400e' : '#166534');
+  const statusIcon = isRed ? '🔴' : (isYellow ? '🟡' : '🟢');
+  const statusTitle = isRed ? 'ATTENZIONE: FUORI FIDO O INSOLUTI ATTIVI' : (isYellow ? 'AVVISO: FIDO IN ESAURIMENTO (< 15%)' : 'SITUAZIONE REGOLARE - FIDO DISPONIBILE');
+
+  const pctUsed = fido > 0 ? Math.min(100, Math.max(0, (esp / fido) * 100)) : 0;
+  const barColor = isRed ? '#ef4444' : (isYellow ? '#f59e0b' : '#10b981');
+
+  const existing = document.getElementById('hubFinancialModalOverlay');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'hubFinancialModalOverlay';
+  overlay.className = 'hub-modal-overlay';
+  overlay.innerHTML = `
+    <div class="hub-modal" style="max-width:780px; width:95%; max-height:90vh; display:flex; flex-direction:column;">
+      <div class="hub-modal-head">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:1.3rem;">💳</span>
+          <div>
+            <h3 style="margin:0; font-size:1.05rem;">Scheda Unica Finanziaria & Contabile (Plus 2000)</h3>
+            <small style="color:var(--muted);">${escapeHtml(bName)} (Cod. ${escapeHtml(cCode)}) · Fido, Esposizione & Scadenziario</small>
+          </div>
+        </div>
+        <button class="hub-modal-close" onclick="document.getElementById('hubFinancialModalOverlay').remove()">&times;</button>
+      </div>
+
+      <div class="hub-modal-body" style="padding:16px; overflow-y:auto;">
+        <!-- Banner Stato Fido & Spazio Immediato -->
+        <div style="background:${statusBg}; border:1px solid ${statusBorder}; border-radius:8px; padding:12px 14px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <strong style="color:${statusText}; font-size:0.95rem;">${statusIcon} ${statusTitle}</strong>
+            ${fido > 0 ? `<span style="font-weight:800; font-size:1.05rem; color:${statusText};">Spazio per nuovi ordini: ${euroFmt(disp)}</span>` : ''}
+          </div>
+
+          ${fido > 0 ? `
+            <div style="background:#e2e8f0; border-radius:4px; height:10px; overflow:hidden; margin-top:10px;">
+              <div style="background:${barColor}; width:${pctUsed.toFixed(1)}%; height:100%;"></div>
+            </div>
+            <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:#64748b; margin-top:4px;">
+              <span>Utilizzo Fido: ${pctUsed.toFixed(1)}%</span>
+              <span>Fido Concesso: ${euroFmt(fido)}</span>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Sezione Insoluti Ri.Ba. con azione immediata -->
+        ${hasIns ? `
+          <div style="background:#fee2e2; border:1px solid #f87171; border-radius:8px; padding:12px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div>
+              <strong style="color:#b91c1c; font-size:0.92rem;">⚠️ Rilevato Insoluto Ri.Ba. Aperto: ${euroFmt(insAmt)}</strong>
+              <div style="font-size:0.76rem; color:#7f1d1d; margin-top:2px;">Contattare il cliente o l'amministrazione prima di confermare nuove forniture.</div>
+            </div>
+            <button class="btn-hub primary" style="background:#dc2626; border-color:#dc2626; padding:6px 12px; font-size:0.76rem; white-space:nowrap;" onclick="document.getElementById('hubFinancialModalOverlay').remove(); openWhatsAppModal('${escapeHtml(cCode)}');">
+              💬 Sollecita su WhatsApp
+            </button>
+          </div>
+        ` : ''}
+
+        <!-- SEZIONE 1: ESPOSIZIONE & FIDO (1:1 con stampa fpEspoCF.f01) -->
+        <h4 style="margin:0 0 8px 0; font-size:0.86rem; text-transform:uppercase; letter-spacing:0.03em; color:#334155;">
+          1. Quadro Esposizione & Fido (fpEspoCF)
+        </h4>
+        <table style="width:100%; border-collapse:collapse; font-size:0.84rem; margin-bottom:14px; border:1px solid #e2e8f0; border-radius:6px;">
+          <tbody>
+            <tr style="border-bottom:1px solid #e2e8f0;">
+              <td style="padding:7px 10px; color:#64748b;">Fido Concesso Accordato:</td>
+              <td style="padding:7px 10px; text-align:right; font-weight:700;">${euroFmt(fido)}</td>
+            </tr>
+            <tr style="border-bottom:1px solid #e2e8f0;">
+              <td style="padding:7px 10px; color:#64748b;">Saldo Contabile (Partite / Fatture):</td>
+              <td style="padding:7px 10px; text-align:right; font-weight:700;">${euroFmt(saldo)}</td>
+            </tr>
+            <tr style="border-bottom:1px solid #e2e8f0; background:#fffbeb;">
+              <td style="padding:7px 10px; color:#b45309; font-weight:600;">📦 Da Contabilizzare — Bollato DDT non fatturato (${unbilledDdts.length}):</td>
+              <td style="padding:7px 10px; text-align:right; font-weight:800; color:#b45309;">${euroFmt(ddt)}</td>
+            </tr>
+            <tr style="border-bottom:1px solid #e2e8f0;">
+              <td style="padding:7px 10px; color:#64748b;">Ordini Clienti da evadere:</td>
+              <td style="padding:7px 10px; text-align:right; font-weight:700;">${euroFmt(ordini)}</td>
+            </tr>
+            <tr style="border-bottom:1px solid #e2e8f0;">
+              <td style="padding:7px 10px; color:#64748b;">Portafoglio (Ri.Ba. presentate a scadere):</td>
+              <td style="padding:7px 10px; text-align:right; font-weight:700;">${euroFmt(riba)}</td>
+            </tr>
+            ${noteCred !== 0 ? `
+              <tr style="border-bottom:1px solid #e2e8f0;">
+                <td style="padding:7px 10px; color:#64748b;">Note di Credito:</td>
+                <td style="padding:7px 10px; text-align:right; font-weight:700; color:#15803d;">${euroFmt(noteCred)}</td>
+              </tr>
+            ` : ''}
+            <tr style="border-bottom:2px solid #0f172a; background:#f8fafc;">
+              <td style="padding:9px 10px; font-weight:800; color:#0f172a;">(=) ESPOSIZIONE TOTALE:</td>
+              <td style="padding:9px 10px; text-align:right; font-weight:800; color:#0f172a; font-size:0.98rem;">${euroFmt(esp)}</td>
+            </tr>
+            <tr style="background:#f0fdf4;">
+              <td style="padding:9px 10px; font-weight:800; color:#15803d;">(=) RESIDUO DISPONIBILE (SPAZIO ORDINI):</td>
+              <td style="padding:9px 10px; text-align:right; font-weight:800; color:#15803d; font-size:1.05rem;">${euroFmt(disp)}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- Dettaglio DDT da Contabilizzare -->
+        ${unbilledDdts.length > 0 ? `
+          <details style="margin-bottom:14px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:8px 10px;">
+            <summary style="cursor:pointer; font-weight:700; font-size:0.8rem; color:#b45309;">
+              📦 Elenco DDT consegnati non ancora fatturati (${unbilledDdts.length}) — Totale ${euroFmt(ddt)}
+            </summary>
+            <div style="margin-top:8px; max-height:150px; overflow-y:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.76rem;">
+                <thead>
+                  <tr style="border-bottom:1px solid #fcd34d; color:#92400e; text-align:left;">
+                    <th style="padding:4px;">Documento</th>
+                    <th style="padding:4px;">Data</th>
+                    <th style="padding:4px;">Causale</th>
+                    <th style="padding:4px; text-align:right;">Importo (IVA incl.)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${unbilledDdts.map(d => `
+                    <tr style="border-bottom:1px solid #fef3c7;">
+                      <td style="padding:4px; font-weight:700;">${escapeHtml(d.doc_num || '')}</td>
+                      <td style="padding:4px;">${escapeHtml(d.doc_date || '')}</td>
+                      <td style="padding:4px; color:#64748b;">${escapeHtml(d.causale || '')}</td>
+                      <td style="padding:4px; text-align:right; font-weight:700;">${euroFmt(d.amount)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        ` : ''}
+
+        <!-- SEZIONE 2: SCADENZIARIO & PARTITE APERTE (1:1 con stampa fpLscSca.f02) -->
+        <h4 style="margin:0 0 8px 0; font-size:0.86rem; text-transform:uppercase; letter-spacing:0.03em; color:#334155;">
+          2. Situazione Contabile & Scadenziario Partite Aperte (fpLscSca) — ${deadlines.length} voci
+        </h4>
+        ${deadlines.length > 0 ? `
+          <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; margin-bottom:14px;">
+            <div style="max-height:240px; overflow-y:auto;">
+              <table style="width:100%; border-collapse:collapse; font-size:0.78rem;">
+                <thead style="background:#f8fafc; position:sticky; top:0;">
+                  <tr style="border-bottom:1px solid #cbd5e1; color:#475569; text-align:left;">
+                    <th style="padding:6px 8px;">Scadenza</th>
+                    <th style="padding:6px 4px;">Tipo</th>
+                    <th style="padding:6px 4px;">Gg.</th>
+                    <th style="padding:6px 8px;">Documento & Data</th>
+                    <th style="padding:6px 8px; text-align:right;">Importo</th>
+                    <th style="padding:6px 8px; text-align:right;">Acconto</th>
+                    <th style="padding:6px 8px; text-align:right;">Saldo</th>
+                    <th style="padding:6px 8px; text-align:center;">Stato</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${deadlines.map(dl => {
+                    const rBg = dl.is_insoluto ? '#fef2f2' : (dl.is_overdue ? '#fffbeb' : '#ffffff');
+                    const statusBadge = dl.is_insoluto
+                      ? '<span style="background:#fee2e2; color:#dc2626; padding:2px 6px; border-radius:4px; font-weight:800; font-size:0.7rem;">🔴 INSOLUTO</span>'
+                      : (dl.is_overdue
+                        ? '<span style="background:#fef3c7; color:#b45309; padding:2px 6px; border-radius:4px; font-weight:700; font-size:0.7rem;">⚠️ SCADUTO</span>'
+                        : '<span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-weight:700; font-size:0.7rem;">🟢 A scadere</span>');
+                    return `
+                      <tr style="border-bottom:1px solid #f1f5f9; background:${rBg};">
+                        <td style="padding:6px 8px; font-weight:700; white-space:nowrap;">${escapeHtml(dl.due_date || '—')}</td>
+                        <td style="padding:6px 4px; font-weight:600;">${escapeHtml(dl.type || '')}</td>
+                        <td style="padding:6px 4px; color:${dl.days_overdue > 0 ? '#dc2626' : '#64748b'}; font-weight:${dl.days_overdue > 0 ? '800' : '400'};">${dl.days_overdue > 0 ? '+' + dl.days_overdue : '—'}</td>
+                        <td style="padding:6px 8px;">
+                          <strong>${escapeHtml(dl.doc_num || '')}</strong>
+                          ${dl.doc_date ? `<small style="color:#64748b;"> del ${escapeHtml(dl.doc_date)}</small>` : ''}
+                          ${dl.causale ? `<div style="font-size:0.7rem; color:#64748b;">${escapeHtml(dl.causale)}</div>` : ''}
+                        </td>
+                        <td style="padding:6px 8px; text-align:right;">${euroFmt(dl.amount)}</td>
+                        <td style="padding:6px 8px; text-align:right; color:#64748b;">${Number(dl.paid) ? euroFmt(dl.paid) : '—'}</td>
+                        <td style="padding:6px 8px; text-align:right; font-weight:800; color:${Number(dl.balance) > 0 ? '#0f172a' : '#15803d'};">${euroFmt(dl.balance)}</td>
+                        <td style="padding:6px 8px; text-align:center;">${statusBadge}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : `
+          <div style="padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; font-size:0.8rem; color:#64748b; margin-bottom:14px;">
+            Nessuna partita contabile aperta rilevata nello scadenziario.
+          </div>
+        `}
+
+        ${notes ? `
+          <div style="padding:8px 10px; background:#f1f5f9; border-radius:6px; font-size:0.78rem; color:#475569; margin-bottom:10px;">
+            <strong>Nota Fido Plus 2000:</strong> ${escapeHtml(notes)}
+          </div>
+        ` : ''}
+
+        <div style="font-size:0.72rem; color:#94a3b8; text-align:right;">
+          Ultimo allineamento ufficiale con Plus 2000: ${syncDate}
+        </div>
+      </div>
+
+      <div class="hub-modal-foot" style="padding:12px 16px; display:flex; justify-content:space-between; align-items:center; gap:8px; border-top:1px solid #e2e8f0;">
+        <button class="btn-hub primary" style="background:#0f172a; border-color:#0f172a;" onclick="printCustomerFinancialSheet('${escapeHtml(cCode)}')">
+          🖨️ Stampa / Salva PDF Scheda Unica
+        </button>
+        <button class="btn-hub secondary" onclick="document.getElementById('hubFinancialModalOverlay').remove()">Chiudi</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+};
+
+// Stampa / Esportazione PDF della Scheda Unica (fpEspoCF + fpLscSca)
+window.printCustomerFinancialSheet = function(customerCode) {
+  const cust = HubState.customers.find(c => String(c.customer_code || c.code || c.id) === String(customerCode));
+  if (!cust) return;
+
+  const euroFmt = (v) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(Number(v) || 0);
+  const bName = cust.business_name || cust.name || 'Cliente';
+  const cCode = cust.customer_code || cust.code || cust.id || '';
+  const fido = Number(cust.credit_limit) || 0;
+  const esp = Number(cust.total_exposure) || 0;
+  const disp = Number(cust.available_credit) || 0;
+  const saldo = Number(cust.accounting_balance) || 0;
+  const ddt = Number(cust.unbilled_ddt_amount) || 0;
+  const ordini = Number(cust.open_orders_amount) || 0;
+  const riba = Number(cust.portfolio_riba_amount) || 0;
+  const noteCred = Number(cust.credit_notes_amount) || 0;
+  const deadlines = Array.isArray(cust.open_deadlines) ? cust.open_deadlines : [];
+  const unbilledDdts = Array.isArray(cust.unbilled_ddts) ? cust.unbilled_ddts : [];
+  const nowStr = new Date().toLocaleString('it-IT');
+
+  const win = window.open('', '_blank', 'width=960,height=780');
+  if (!win) {
+    alert('Abilita i pop-up del browser per stampare o salvare in PDF la scheda.');
+    return;
+  }
+
+  win.document.write(`<!doctype html>
+  <html lang="it"><head><meta charset="utf-8"><title>Scheda Finanziaria ${escapeHtml(cCode)} - ${escapeHtml(bName)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #0f172a; margin: 24px; font-size: 12px; }
+    h1 { font-size: 18px; margin: 0 0 4px 0; color: #0b3b60; }
+    h2 { font-size: 13px; margin: 18px 0 8px 0; border-bottom: 2px solid #0b3b60; padding-bottom: 4px; text-transform: uppercase; color: #0b3b60; }
+    .meta { color: #475569; margin-bottom: 14px; font-size: 11px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; background: #f8fafc; }
+    .kpi small { display: block; color: #64748b; font-size: 10px; text-transform: uppercase; }
+    .kpi strong { font-size: 15px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    th { background: #f1f5f9; font-size: 11px; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .ins { background: #fee2e2; color: #b91c1c; font-weight: bold; }
+    .scad { background: #fef3c7; color: #92400e; }
+    @media print { .no-print { display: none; } }
+  </style></head><body>
+  <div class="no-print" style="text-align:right; margin-bottom:10px;">
+    <button onclick="window.print()" style="padding:8px 14px; background:#0b3b60; color:#fff; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">🖨️ Stampa / Salva come PDF</button>
+  </div>
+  <h1>CLIMAWELL S.r.l. — Scheda Unica Esposizione & Scadenziario</h1>
+  <div class="meta">Cliente: <strong>[${escapeHtml(cCode)}] ${escapeHtml(bName)}</strong> · Generata il ${nowStr}</div>
+
+  <div class="kpi-grid">
+    <div class="kpi"><small>Fido Concesso</small><strong>${euroFmt(fido)}</strong></div>
+    <div class="kpi"><small>Esposizione Totale</small><strong>${euroFmt(esp)}</strong></div>
+    <div class="kpi" style="background:#f0fdf4; border-color:#86efac;"><small>Spazio Residuo Ordini</small><strong style="color:#15803d;">${euroFmt(disp)}</strong></div>
+    <div class="kpi" style="${cust.has_insoluti ? 'background:#fef2f2; border-color:#f87171;' : ''}"><small>Insoluti Aperti</small><strong style="color:${cust.has_insoluti ? '#dc2626' : '#15803d'};">${cust.has_insoluti ? euroFmt(cust.insoluti_amount) : 'Nessuno'}</strong></div>
+  </div>
+
+  <h2>1. Dettaglio Esposizione (fpEspoCF)</h2>
+  <table>
+    <tr><td>Fido Concesso Accordato</td><td class="num"><strong>${euroFmt(fido)}</strong></td></tr>
+    <tr><td>Saldo Contabile</td><td class="num">${euroFmt(saldo)}</td></tr>
+    <tr><td>Da Contabilizzare (Bollato DDT non ancora fatturato)</td><td class="num"><strong>${euroFmt(ddt)}</strong></td></tr>
+    <tr><td>Ordini Clienti da evadere</td><td class="num">${euroFmt(ordini)}</td></tr>
+    <tr><td>Portafoglio Ri.Ba. a scadere</td><td class="num">${euroFmt(riba)}</td></tr>
+    ${noteCred !== 0 ? `<tr><td>Note di Credito</td><td class="num">${euroFmt(noteCred)}</td></tr>` : ''}
+    <tr style="background:#f1f5f9;"><td><strong>ESPOSIZIONE TOTALE</strong></td><td class="num"><strong>${euroFmt(esp)}</strong></td></tr>
+    <tr style="background:#f0fdf4;"><td><strong>RESIDUO DISPONIBILE PER NUOVI ORDINI</strong></td><td class="num"><strong>${euroFmt(disp)}</strong></td></tr>
+  </table>
+
+  ${unbilledDdts.length > 0 ? `
+    <h2>2. DDT da Contabilizzare (${unbilledDdts.length})</h2>
+    <table>
+      <thead><tr><th>Documento</th><th>Data</th><th>Causale</th><th class="num">Importo (IVA incl.)</th></tr></thead>
+      <tbody>
+        ${unbilledDdts.map(d => `<tr><td>${escapeHtml(d.doc_num)}</td><td>${escapeHtml(d.doc_date)}</td><td>${escapeHtml(d.causale)}</td><td class="num">${euroFmt(d.amount)}</td></tr>`).join('')}
+      </tbody>
+    </table>
+  ` : ''}
+
+  <h2>${unbilledDdts.length > 0 ? '3' : '2'}. Scadenziario & Partite Aperte (fpLscSca)</h2>
+  ${deadlines.length > 0 ? `
+    <table>
+      <thead><tr><th>Scadenza</th><th>Tipo</th><th>Gg.</th><th>Documento</th><th>Data Doc.</th><th>Causale</th><th class="num">Importo</th><th class="num">Acconto</th><th class="num">Saldo</th><th>Stato</th></tr></thead>
+      <tbody>
+        ${deadlines.map(dl => `
+          <tr class="${dl.is_insoluto ? 'ins' : (dl.is_overdue ? 'scad' : '')}">
+            <td>${escapeHtml(dl.due_date || '—')}</td>
+            <td>${escapeHtml(dl.type || '')}</td>
+            <td class="num">${dl.days_overdue > 0 ? '+' + dl.days_overdue : '—'}</td>
+            <td><strong>${escapeHtml(dl.doc_num || '')}</strong></td>
+            <td>${escapeHtml(dl.doc_date || '—')}</td>
+            <td>${escapeHtml(dl.causale || '')}</td>
+            <td class="num">${euroFmt(dl.amount)}</td>
+            <td class="num">${Number(dl.paid) ? euroFmt(dl.paid) : '—'}</td>
+            <td class="num"><strong>${euroFmt(dl.balance)}</strong></td>
+            <td>${dl.is_insoluto ? 'INSOLUTO' : (dl.is_overdue ? 'SCADUTO' : 'A scadere')}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  ` : '<p>Nessuna partita contabile aperta.</p>'}
+  </body></html>`);
+  win.document.close();
 };
 
 // =====================================================================

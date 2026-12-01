@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0b3b60">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Climawell Agenti">
+  <title>Climawell Mobile — Agenti</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="mobile.css?v=20261201-m2">
+</head>
+<body>
+  <!-- LOGIN MOBILE (visibile solo se non autenticato) -->
+  <div id="mLoginScreen" class="m-login-wrap hidden">
+    <div class="m-login-card">
+      <div style="text-align:center; margin-bottom:18px;">
+        <div style="width:52px; height:52px; border-radius:14px; background:#0b3b60; color:#fff; font-weight:900; font-size:1.3rem; display:inline-flex; align-items:center; justify-content:center; margin-bottom:8px;">CW</div>
+        <h1 style="margin:0; font-size:1.25rem; color:#0b3b60;">Climawell Agenti</h1>
+        <small style="color:#64748b;">Accesso rapido Smartphone · Plus 2000 Live</small>
+      </div>
+      <form id="mLoginForm">
+        <div class="m-field">
+          <label for="mLoginUser">Nome Utente</label>
+          <input id="mLoginUser" type="text" autocomplete="username" autocapitalize="none" required placeholder="es. f.pontrelli o federico">
+        </div>
+        <div class="m-field">
+          <label for="mLoginPass">Password</label>
+          <input id="mLoginPass" type="password" autocomplete="current-password" required placeholder="••••••••">
+        </div>
+        <div id="mLoginErr" style="color:#dc2626; font-size:0.8rem; font-weight:700; margin-bottom:10px;" class="hidden"></div>
+        <button type="submit" id="mLoginBtn" class="m-btn primary lg" style="width:100%;">🔓 Accedi</button>
+      </form>
+      <div style="text-align:center; margin-top:14px;">
+        <a href="/" style="font-size:0.8rem; color:#64748b;">Passa alla versione Desktop</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP SHELL SMARTPHONE -->
+  <div id="mAppShell" class="m-app hidden">
+    <header class="m-header">
+      <div class="m-header-brand">
+        <div class="m-logo">CW</div>
+        <div class="m-header-title">
+          <strong id="mHeaderTitle">Clienti &amp; Fido</strong>
+          <small id="mHeaderUser">Agente Climawell</small>
+        </div>
+      </div>
+      <div class="m-header-actions">
+        <a href="/?desktop=1" class="m-icon-btn" title="Apri vista Desktop">🖥️ PC</a>
+        <button type="button" id="mLogoutBtn" class="m-icon-btn" title="Esci">Esci</button>
+      </div>
+    </header>
+
+    <main id="mMain" class="m-main">
+      <!-- Contenuto iniettato dinamicamente dal tab attivo -->
+    </main>
+
+    <nav class="m-bottom-nav" aria-label="Menu Smartphone">
+      <button type="button" class="m-nav-item active" data-tab="clients">
+        <span class="ico">👤</span>
+        <span class="lbl">Clienti</span>
+      </button>
+      <button type="button" class="m-nav-item" data-tab="order">
+        <span class="ico">📄</span>
+        <span class="lbl">Offerta</span>
+        <span id="mNavCartBadge" class="m-nav-badge hidden">0</span>
+      </button>
+      <button type="button" class="m-nav-item" data-tab="catalog">
+        <span class="ico">📦</span>
+        <span class="lbl">Articoli</span>
+      </button>
+      <button type="button" class="m-nav-item" data-tab="docs">
+        <span class="ico">📋</span>
+        <span class="lbl">Pratiche</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- CONTENITORE SHEET MODALI & TOAST -->
+  <div id="mSheetHost"></div>
+  <div id="mToast" class="m-toast hidden"></div>
+
+  <script src="/config/companyConfig.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="/supabaseClient.js?v=20261201-m2"></script>
+  <script src="mobile.js?v=20261201-m2"></script>
+</body>
+</html>

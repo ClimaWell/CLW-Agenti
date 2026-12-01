@@ -180,6 +180,8 @@ function createServer() {
       targetPath = path.join(SITE_DIR, 'index.html');
     } else if (pathname === '/commercial-hub' || pathname === '/commercial-hub/') {
       targetPath = path.join(SITE_DIR, 'commercial-hub', 'index.html');
+    } else if (pathname === '/mobile' || pathname === '/mobile/') {
+      targetPath = path.join(SITE_DIR, 'mobile', 'index.html');
     } else if (pathname === '/e-com' || pathname === '/e-com/') {
       targetPath = path.join(SITE_DIR, 'e-com', 'index.html');
     } else if (!path.extname(pathname)) {

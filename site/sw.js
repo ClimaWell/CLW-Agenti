@@ -1,8 +1,12 @@
-const CACHE = 'offerte-agenti-v64';
+const CACHE = 'offerte-agenti-v70';
 const ASSETS = [
   '/',
   '/index.html',
   '/offerta',
+  '/mobile/',
+  '/mobile/index.html',
+  '/mobile/mobile.css',
+  '/mobile/mobile.js',
   '/configurazione.html',
   '/magazzino.html',
   '/gestione-ordini.html',
