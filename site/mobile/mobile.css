@@ -145,16 +145,12 @@ input, select, textarea {
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 10px 12px calc(var(--nav-h) + var(--safe-bottom) + 18px);
+  padding: 10px 12px calc(var(--safe-bottom) + 18px);
 }
 
 /* ---------------- GESTIONE INTELLIGENTE TASTIERA ---------------- */
 /* Quando si apre la tastiera virtuale su iPhone/Android:
-   nascondiamo la bottom-nav e compattiamo l'header per regalare +110px di schermo utile! */
-body.keyboard-open .m-bottom-nav {
-  display: none !important;
-}
-
+   compattiamo header e barra menu in alto per lasciare massimo spazio utile! */
 body.keyboard-open .m-header {
   min-height: 40px;
   padding: calc(var(--safe-top) + 4px) 12px 4px;
@@ -164,30 +160,41 @@ body.keyboard-open .m-header-title small {
   display: none;
 }
 
+body.keyboard-open .m-top-nav {
+  padding: 4px 6px;
+}
+
+body.keyboard-open .m-nav-item {
+  flex-direction: row;
+  min-height: 32px;
+  gap: 4px;
+  padding: 4px 2px;
+}
+
+body.keyboard-open .m-nav-item .ico {
+  font-size: 0.95rem;
+}
+
 body.keyboard-open .m-main {
   padding-bottom: 12px;
 }
 
-/* ---------------- BOTTOM NAVIGATION (POLLICE) ---------------- */
-.m-bottom-nav {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+/* ---------------- TOP NAVIGATION (SOTTO HEADER) ---------------- */
+.m-top-nav {
+  flex-shrink: 0;
   width: 100%;
-  max-width: 640px;
   background: #ffffff;
-  border-top: 1px solid var(--line);
-  padding: 6px 6px calc(var(--safe-bottom) + 6px);
+  border-bottom: 1px solid var(--line);
+  padding: 6px 8px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  z-index: 30;
-  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+  gap: 5px;
+  z-index: 19;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 
 .m-nav-item {
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
   display: flex;
@@ -195,26 +202,29 @@ body.keyboard-open .m-main {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 4px 2px;
+  padding: 5px 2px;
   border-radius: 10px;
   cursor: pointer;
   position: relative;
-  min-height: 48px;
+  min-height: 46px;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .m-nav-item .ico {
-  font-size: 1.25rem;
+  font-size: 1.15rem;
   line-height: 1;
 }
 
 .m-nav-item .lbl {
-  font-size: 0.7rem;
-  font-weight: 700;
+  font-size: 0.72rem;
+  font-weight: 800;
 }
 
 .m-nav-item.active {
   color: var(--brand);
   background: #e0f2fe;
+  border-color: #bae6fd;
+  box-shadow: inset 0 -2.5px 0 var(--brand);
 }
 
 .m-nav-badge {
@@ -796,7 +806,7 @@ body.keyboard-open .m-sheet-foot {
 /* TOAST */
 .m-toast {
   position: fixed;
-  top: calc(var(--safe-top) + 60px);
+  top: calc(var(--safe-top) + 112px);
   left: 50%;
   transform: translateX(-50%);
   background: #0f172a;
