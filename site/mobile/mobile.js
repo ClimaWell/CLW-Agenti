@@ -5,10 +5,27 @@
   'use strict';
 
   const EURO = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
+  const NUM_IT = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const DRAFT_KEY = 'clw_mobile_draft_v1';
+
+  const DEFAULT_COMPANY = {
+    companyName: 'CLIMAWELL S.r.l.',
+    displayName: 'CLIMAWELL S.r.l.',
+    vatNumber: '04732490489',
+    taxCode: '04732490489',
+    address: 'Via delle Tre Pietre 2/C',
+    postalCode: '50149',
+    city: 'Firenze',
+    province: 'FI',
+    email: 'info@climawell.it',
+    phone: '055-4289074',
+    website: 'www.climawell.it',
+    legalNotes: ''
+  };
 
   const State = {
     user: null,
+    company: { ...DEFAULT_COMPANY },
     activeTab: 'clients',
     // Clienti
     clients: [],
@@ -37,6 +54,7 @@
     orderProdResults: [],
     cart: [], // [{ code, description, brand, um, listPrice, qty, discount, discount2, discount3, maxDiscount, stock }]
     paymentMethod: 'Ri.Ba. 60 gg. f.m.',
+    shippingMethod: 'Franco destino',
     validityDays: 30,
     notes: '',
     submitting: false,
@@ -114,6 +132,7 @@
         selectedCustomer: State.selectedCustomer,
         cart: State.cart,
         paymentMethod: State.paymentMethod,
+        shippingMethod: State.shippingMethod,
         validityDays: State.validityDays,
         notes: State.notes,
         orderStep: State.orderStep
@@ -131,6 +150,7 @@
       if (d.selectedCustomer) State.selectedCustomer = d.selectedCustomer;
       if (Array.isArray(d.cart)) State.cart = d.cart;
       if (d.paymentMethod) State.paymentMethod = d.paymentMethod;
+      if (d.shippingMethod) State.shippingMethod = d.shippingMethod;
       if (d.validityDays) State.validityDays = Number(d.validityDays) || 30;
       if (typeof d.notes === 'string') State.notes = d.notes;
       if (d.orderStep) State.orderStep = d.orderStep;
@@ -1277,6 +1297,12 @@
           </div>
         ` : ''}
         <div class="m-field">
+          <label>Spedizione</label>
+          <div class="m-chips" style="padding-top:2px;">
+            ${['Franco destino', 'Franco partenza', 'Ritiro presso magazzino'].map(sp => `<button type="button" class="m-chip ${State.shippingMethod === sp ? 'active' : ''}" data-ship-opt="${esc(sp)}">${esc(sp)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="m-field">
           <label for="mPayInput">Condizioni di Pagamento</label>
           <input id="mPayInput" type="text" value="${esc(State.paymentMethod)}">
         </div>
@@ -1302,6 +1328,9 @@
     body.querySelectorAll('[data-val-days]').forEach(b => {
       b.onclick = () => { State.validityDays = Number(b.dataset.valDays) || 30; saveDraft(); renderOrderStep3(); };
     });
+    body.querySelectorAll('[data-ship-opt]').forEach(b => {
+      b.onclick = () => { State.shippingMethod = b.dataset.shipOpt; saveDraft(); renderOrderStep3(); };
+    });
     $('mPayInput').oninput = e => { State.paymentMethod = e.target.value; saveDraft(); };
     $('mNotesInput').oninput = e => { State.notes = e.target.value; saveDraft(); };
     if ($('mPreviewPdfBtn')) {
@@ -1312,6 +1341,7 @@
         lines: State.cart,
         totals,
         paymentMethod: State.paymentMethod,
+        shippingMethod: State.shippingMethod,
         validityDays: State.validityDays,
         notes: State.notes
       });
@@ -1392,11 +1422,14 @@
         docType: State.docType,
         number: docNumber,
         customer: State.selectedCustomer,
+        agentCode: agCode,
+        agentName: State.user?.name || 'Agente',
         lines: savedLines,
         linesCount: savedLines.length,
         totals,
         total: totals.grand,
         paymentMethod: State.paymentMethod,
+        shippingMethod: State.shippingMethod,
         validityDays: Number(State.validityDays) || 30,
         notes: State.notes
       };
@@ -1414,16 +1447,80 @@
     }
   }
 
-  // Generatore PDF / Stampa Offerta o Ordine pronto per iPhone e Android
+  // Generatore PDF / Stampa Offerta o Ordine CONFORME AL MODELLO UFFICIALE CLIMAWELL A4
   function openOfferPrintPreview(doc) {
     const isOrder = doc.docType === 'order' || doc.docType === 'OCL';
-    const title = isOrder ? 'ORDINE CLIENTE' : 'OFFERTA COMMERCIALE';
+    const label = isOrder ? 'ORDINE' : 'OFFERTA';
     const lines = doc.lines || [];
-    const totals = doc.totals || { net: doc.subtotal || 0, vat: (doc.total || 0) - (doc.subtotal || 0), grand: doc.total || 0 };
-    const dateStr = new Date().toLocaleDateString('it-IT');
-    const cust = doc.customer || { code: doc.customer_code || '', name: doc.customer_name || 'Cliente' };
+    const subVal = Number(doc.totals?.net ?? doc.subtotal) || 0;
+    const grandVal = Number(doc.totals?.grand ?? doc.total) || 0;
+    const vatVal = doc.totals?.vat != null ? Number(doc.totals.vat) : Math.max(0, grandVal - subVal);
+    const totals = { net: subVal, vat: vatVal, grand: grandVal || (subVal + vatVal) };
+    const dateStr = doc.dateStr || (doc.created_at ? new Date(doc.created_at).toLocaleDateString('it-IT') : new Date().toLocaleDateString('it-IT'));
 
-    const win = window.open('', '_blank', 'width=820,height=740');
+    // Arricchisce i dati cliente da State.clients se aperto dallo storico Pratiche
+    const rawCust = doc.customer || { code: doc.customer_code || '', name: doc.customer_name || 'Cliente' };
+    const matchedClient = rawCust.code ? State.clients.find(x => String(x.code) === String(rawCust.code)) : null;
+    const cust = { ...(matchedClient || {}), ...rawCust };
+
+    const comp = State.company || DEFAULT_COMPANY;
+    const compName = comp.companyName || comp.displayName || 'CLIMAWELL S.r.l.';
+    const compAddr = [comp.address, [comp.postalCode, comp.city, comp.province].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
+      || 'Via delle Tre Pietre 2/C · 50149 Firenze FI';
+    const compEmail = comp.email || 'info@climawell.it';
+    const compContacts = [
+      comp.phone ? 'Tel. ' + comp.phone : '',
+      compEmail,
+      comp.website || '',
+      comp.vatNumber ? 'P.IVA ' + comp.vatNumber : ''
+    ].filter(Boolean).join(' · ');
+
+    const custAddr = [cust.address, [cust.postal_code || cust.postalCode, cust.city, cust.province].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || 'Indirizzo non specificato';
+    const custVat = cust.vat_number || cust.vat || '';
+    const custTax = cust.tax_code || cust.taxCode || '';
+    const custPhone = cust.phone || cust.mobile || '';
+    const custContacts = [
+      custVat ? 'P.IVA: ' + custVat : '',
+      custTax && custTax !== custVat ? 'C.F.: ' + custTax : '',
+      custPhone,
+      cust.email || ''
+    ].filter(Boolean).join(' · ');
+
+    const agCode = doc.agentCode || doc.agent_code || resolveOrderAgentCode(State.user, cust);
+    const agName = doc.agentName || State.user?.name || 'Amministrazione';
+    const agLabel = agCode ? `${agName} (Cod. ${agCode})` : agName;
+
+    const paymentTxt = doc.paymentMethod || doc.payment_method || cust.payment_method || 'Da concordare';
+    const shippingTxt = doc.shippingMethod || State.shippingMethod || 'Franco destino';
+    const validityTxt = isOrder ? 'Conferma ordine' : `${Number(doc.validityDays || doc.validity_days) || 30} giorni`;
+    const notesTxt = (doc.notes || '').trim() || comp.legalNotes || 'Prezzi IVA esclusa salvo diversa indicazione. Disponibilità e tempi di consegna da confermare.';
+    const baseLegal = comp.legalNotes || `I prezzi sono riservati al cliente intestatario e validi per il periodo indicato. L'${isOrder ? 'ordine' : 'offerta'} non costituisce conferma definitiva.`;
+    const gdprClause = `Informativa Privacy (Reg. UE 2016/679): I dati personali sono trattati per finalità contrattuali e precontrattuali ex art. 6(1)(b) GDPR. Per diritti (artt. 15-22 GDPR) consultare /privacy.html o scrivere a ${compEmail}.`;
+
+    const tableRows = lines.length
+      ? lines.map(it => {
+          const code = it.code || it.product_code || '';
+          const desc = it.description || '';
+          const qty = Number(it.qty ?? it.quantity) || 1;
+          const lp = Number(it.listPrice ?? it.list_price ?? it.unit_price) || 0;
+          const net = Number(it.line_total ?? it.total ?? lineNetTotal(it)) || 0;
+          const netUnit = qty > 0 ? (net / qty) : lp;
+          const dLbl = formatDiscLabel(it) || '—';
+          const vatPct = Number(it.vat) || 22;
+          return `<tr>
+            <td class="code">${esc(code)}</td>
+            <td class="desc">${esc(desc)}</td>
+            <td class="qty num">${NUM_IT.format(qty)}</td>
+            <td class="col-opt num">${fmtEur(lp)}</td>
+            <td class="col-opt num">${esc(dLbl)}</td>
+            <td class="price num"><strong>${fmtEur(netUnit)}</strong></td>
+            <td class="total num"><strong>${fmtEur(net)}</strong></td>
+            <td class="vat num">${vatPct}%</td>
+          </tr>`;
+        }).join('')
+      : `<tr><td colspan="8" style="text-align:center; padding:12px; color:#64748b; font-style:italic;">(Nessun articolo inserito)</td></tr>`;
+
+    const win = window.open('', '_blank', 'width=860,height=820');
     if (!win) {
       showToast('Consenti i pop-up per aprire il PDF');
       return;
@@ -1431,60 +1528,322 @@
 
     win.document.write(`<!doctype html>
     <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>${title} ${esc(doc.number)}</title>
+    <title>${label} ${esc(doc.number)} — ${esc(compName)}</title>
     <style>
-      body { font-family: Arial, sans-serif; color: #0f172a; margin: 20px; font-size: 12px; }
-      .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0b3b60; padding-bottom: 10px; margin-bottom: 14px; }
-      h1 { margin: 0; font-size: 18px; color: #0b3b60; }
-      .box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; margin-bottom: 14px; }
-      table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
-      th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-      th { background: #f1f5f9; font-size: 11px; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 0;
+        background: #e2e8f0;
+        font-family: Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: #111;
+      }
+      .pdf-toolbar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: #0b3b60;
+        color: #fff;
+        padding: 10px 14px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.25);
+      }
+      .pdf-toolbar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        user-select: none;
+      }
+      .pdf-toolbar-btns {
+        display: flex;
+        gap: 8px;
+      }
+      .pdf-btn {
+        border: none;
+        border-radius: 8px;
+        padding: 9px 14px;
+        font-size: 13px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      .pdf-btn.primary { background: #16a34a; color: #fff; }
+      .pdf-btn.ghost { background: rgba(255,255,255,0.16); color: #fff; }
+      .page-wrap {
+        padding: 14px 10px 28px;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .print-sheet {
+        font-family: Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: #111;
+        font-size: 7.8pt;
+        line-height: 1.3;
+        width: 170mm;
+        max-width: 170mm;
+        min-width: 170mm;
+        margin: 0 auto;
+        background: #fff;
+        padding: 10mm 10mm 12mm;
+        box-shadow: 0 6px 24px rgba(15, 23, 42, 0.16);
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .print-parties {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border: 1.5px solid #1e293b;
+        border-radius: 2px;
+        background: #fff;
+      }
+      .print-party {
+        min-height: 26mm;
+        padding: 3.5mm 4.5mm;
+        font-size: 8.5pt;
+        line-height: 1.38;
+      }
+      .print-party:first-child { border-right: 1.5px solid #1e293b; }
+      .print-party label {
+        display: block;
+        font-size: 6.8pt;
+        font-weight: 800;
+        color: #475569;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        margin-bottom: 1.5mm;
+      }
+      .print-party .party-name {
+        display: block;
+        font-size: 11pt;
+        font-weight: 800;
+        color: #0f172a;
+        line-height: 1.25;
+        margin-bottom: 1.5mm;
+      }
+      .print-party .party-details {
+        font-size: 8.2pt;
+        color: #1e293b;
+        line-height: 1.35;
+      }
+      .print-title-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin: 3.5mm 0 1.5mm;
+      }
+      .print-title-row h1 {
+        font: 800 15pt Arial, sans-serif;
+        letter-spacing: 0.02em;
+        color: #0f172a;
+        margin: 0;
+      }
+      .print-title-row strong {
+        font-size: 9pt;
+        font-weight: 700;
+        color: #334155;
+      }
+      .print-commerce {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 2.5mm;
+      }
+      .print-commerce td {
+        border: 1px solid #334155;
+        padding: 1.4mm 2.2mm;
+        font-size: 7.8pt;
+        font-weight: 600;
+        vertical-align: top;
+      }
+      .print-commerce span {
+        display: block;
+        font-size: 6pt;
+        font-weight: 800;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-bottom: 0.5mm;
+      }
+      .print-lines {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+      }
+      .print-lines thead { display: table-header-group; }
+      .print-lines th {
+        background: #f1f5f9;
+        border: 1px solid #334155;
+        padding: 1.6mm 1.2mm;
+        font-size: 6.8pt;
+        font-weight: 800;
+        color: #0f172a;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        text-align: left;
+      }
+      .print-lines td {
+        border-left: 1px solid #94a3b8;
+        border-right: 1px solid #94a3b8;
+        border-bottom: 1px solid #cbd5e1;
+        padding: 1.4mm 1.2mm;
+        font-size: 7.5pt;
+        line-height: 1.25;
+        vertical-align: middle;
+        word-wrap: break-word;
+      }
+      .print-lines tr { break-inside: avoid; }
+      .print-lines .code { width: 16%; font-weight: 700; }
+      .print-lines .desc { width: 46%; }
+      .print-lines .qty { width: 8%; }
+      .print-lines .price { width: 13%; }
+      .print-lines .total { width: 11%; }
+      .print-lines .vat { width: 6%; }
+      .col-opt { display: none; width: 11%; }
+      body.show-discounts .print-lines .desc { width: 32%; }
+      body.show-discounts .print-lines .code { width: 14%; }
+      body.show-discounts .col-opt { display: table-cell; }
       .num { text-align: right; white-space: nowrap; }
-      .tot { max-width: 280px; margin-left: auto; }
-      .tot td { border: none; padding: 4px 6px; }
-      .grand { font-size: 14px; font-weight: bold; color: #0b3b60; border-top: 2px solid #0b3b60 !important; }
-      @media print { .no-print { display: none; } }
+      .print-bottom {
+        display: grid;
+        grid-template-columns: 1fr 54mm;
+        border: 1px solid #334155;
+        border-top: 0;
+      }
+      .print-notes-dense {
+        padding: 2.2mm 3mm;
+        min-height: 18mm;
+      }
+      .print-notes-dense strong {
+        display: block;
+        font-size: 6.4pt;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: #475569;
+        margin-bottom: 1mm;
+      }
+      .print-notes-dense p {
+        margin: 0;
+        white-space: pre-wrap;
+        font-size: 7pt;
+        line-height: 1.3;
+        color: #1e293b;
+      }
+      .print-totals-dense { border-left: 1px solid #334155; }
+      .print-totals-dense div {
+        display: flex;
+        justify-content: space-between;
+        border-bottom: 1px solid #cbd5e1;
+        padding: 1.3mm 2mm;
+        font-size: 7.5pt;
+      }
+      .print-totals-dense div:last-child {
+        border: 0;
+        background: #f1f5f9;
+        font-weight: 800;
+        font-size: 8.5pt;
+        color: #0f172a;
+      }
+      .print-legal-dense {
+        margin-top: 2.5mm;
+        font-size: 6.4pt;
+        color: #334155;
+        line-height: 1.35;
+      }
+      @page { size: A4; margin: 12mm 20mm 12mm 20mm; }
+      @media print {
+        html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+        .no-print { display: none !important; }
+        .page-wrap { padding: 0 !important; overflow: visible !important; }
+        .print-sheet {
+          width: 170mm !important;
+          max-width: 170mm !important;
+          min-width: 170mm !important;
+          padding: 0 !important;
+          margin: 0 auto !important;
+          box-shadow: none !important;
+        }
+      }
     </style></head><body>
-    <div class="no-print" style="margin-bottom:12px; display:flex; gap:8px; justify-content:flex-end;">
-      <button onclick="window.print()" style="padding:10px 16px; background:#0b3b60; color:#fff; border:none; border-radius:8px; font-weight:bold; font-size:14px;">🖨️ Stampa / Salva PDF</button>
-    </div>
-    <div class="top">
-      <div>
-        <h1>CLIMAWELL S.r.l.</h1>
-        <div style="color:#475569; font-size:11px;">Via delle Tre Pietre 2/C · Firenze · Tel. 055-4289074 · info@climawell.it</div>
-      </div>
-      <div style="text-align:right;">
-        <strong style="font-size:14px; color:#0b3b60;">${title}</strong><br>
-        <span>N. <strong>${esc(doc.number)}</strong> del ${dateStr}</span><br>
-        <small>Agente: ${esc(State.user?.name || 'Climawell')}</small>
+    <div class="pdf-toolbar no-print">
+      <label>
+        <input type="checkbox" onchange="document.body.classList.toggle('show-discounts', this.checked)">
+        Mostra Listino e Sconti
+      </label>
+      <div class="pdf-toolbar-btns">
+        <button type="button" class="pdf-btn ghost" onclick="window.close()">✕ Chiudi</button>
+        <button type="button" class="pdf-btn primary" onclick="window.print()">🖨️ Salva / Stampa PDF</button>
       </div>
     </div>
-    <div class="box">
-      <strong>Spett.le ${esc(cust.name)}</strong> ${cust.code ? `(Cod. ${esc(cust.code)})` : ''}<br>
-      ${esc([cust.address, [cust.postal_code, cust.city, cust.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '))}<br>
-      <small>Pagamento: <strong>${esc(doc.paymentMethod || 'Concordato')}</strong>${!isOrder ? ` · Validità offerta: <strong>${doc.validityDays || 30} giorni</strong>` : ''}</small>
+    <div class="page-wrap">
+      <div class="print-sheet">
+        <div class="print-parties">
+          <div class="print-party">
+            <label>AGENTE / AZIENDA</label>
+            <strong class="party-name">${esc(compName)}</strong>
+            <div class="party-details">
+              ${esc(compAddr)}<br>
+              ${esc(compContacts)}<br>
+              <strong>Agente:</strong> ${esc(agLabel)}
+            </div>
+          </div>
+          <div class="print-party">
+            <label>SPETT.LE CLIENTE</label>
+            <strong class="party-name">${esc(cust.name || 'Cliente da selezionare')}${cust.code ? ` <span style="font-size:8.5pt; font-weight:600; color:#475569;">(Cod. ${esc(cust.code)})</span>` : ''}</strong>
+            <div class="party-details">
+              ${esc(custAddr)}<br>
+              ${esc(custContacts)}
+            </div>
+          </div>
+        </div>
+        <div class="print-title-row">
+          <h1>${label}</h1>
+          <strong>${esc(doc.number)}${doc.plus_doc_id ? ` · Rif. Plus ${esc(doc.plus_doc_id)}` : ''}</strong>
+        </div>
+        <table class="print-commerce">
+          <tr>
+            <td><span>Data</span>${esc(dateStr)}</td>
+            <td><span>Pagamento</span>${esc(paymentTxt)}</td>
+            <td><span>Spedizione</span>${esc(shippingTxt)}</td>
+            <td><span>Validità</span>${esc(validityTxt)}</td>
+          </tr>
+        </table>
+        <table class="print-lines">
+          <thead>
+            <tr>
+              <th class="code">Codice</th>
+              <th class="desc">Descrizione</th>
+              <th class="qty num">Q.tà</th>
+              <th class="col-opt num">Listino</th>
+              <th class="col-opt num">Sconto</th>
+              <th class="price num">Prezzo Netto</th>
+              <th class="total num">Totale</th>
+              <th class="vat num">IVA</th>
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+        <div class="print-bottom">
+          <div class="print-notes-dense">
+            <strong>NOTE E CONDIZIONI</strong>
+            <p>${esc(notesTxt)}</p>
+          </div>
+          <div class="print-totals-dense">
+            <div><span>Imponibile</span><strong>${fmtEur(totals.net)}</strong></div>
+            <div><span>IVA</span><strong>${fmtEur(totals.vat)}</strong></div>
+            <div><span>TOTALE ${label}</span><strong>${fmtEur(totals.grand)}</strong></div>
+          </div>
+        </div>
+        <div class="print-legal-dense">
+          <div style="margin-bottom: 1.5mm;">${esc(baseLegal)}</div>
+          <div style="font-size: 6.2pt; color: #475569; line-height: 1.3;">${esc(gdprClause)}</div>
+        </div>
+      </div>
     </div>
-    <table>
-      <thead><tr><th>Codice</th><th>Descrizione</th><th class="num">Qtà</th><th class="num">Listino</th><th class="num">Sconto</th><th class="num">Netto</th></tr></thead>
-      <tbody>
-        ${lines.map(it => {
-          const code = it.code || it.product_code || '';
-          const desc = it.description || '';
-          const qty = Number(it.qty || it.quantity) || 1;
-          const lp = Number(it.listPrice ?? it.list_price ?? it.unit_price) || 0;
-          const dLbl = formatDiscLabel(it) || '—';
-          const net = it.line_total ?? it.total ?? lineNetTotal(it);
-          return `<tr><td><strong>${esc(code)}</strong></td><td>${esc(desc)}</td><td class="num">${qty}</td><td class="num">${fmtEur(lp)}</td><td class="num">${esc(dLbl)}</td><td class="num"><strong>${fmtEur(net)}</strong></td></tr>`;
-        }).join('')}
-      </tbody>
-    </table>
-    <table class="tot">
-      <tr><td>Imponibile Netto</td><td class="num"><strong>${fmtEur(totals.net)}</strong></td></tr>
-      <tr><td>IVA 22%</td><td class="num">${fmtEur(totals.vat)}</td></tr>
-      <tr><td class="grand">TOTALE</td><td class="num grand">${fmtEur(totals.grand)}</td></tr>
-    </table>
-    ${doc.notes ? `<div class="box"><strong>Note:</strong> ${esc(doc.notes)}</div>` : ''}
     </body></html>`);
     win.document.close();
   }
@@ -1692,8 +2051,13 @@
     $('mDocSheetPdfBtn').onclick = () => openOfferPrintPreview({
       docType: isOffer ? 'offer' : 'order',
       number: doc.number,
+      plus_doc_id: doc.plus_doc_id || '',
+      created_at: doc.created_at || '',
       customer_code: doc.customer_code,
       customer_name: doc.customer_name,
+      agent_code: doc.agent_code || '',
+      payment_method: doc.payment_method || '',
+      validity_days: doc.validity_days || 30,
       lines,
       subtotal: Number(doc.subtotal) || 0,
       total: Number(doc.total) || 0,
@@ -1745,6 +2109,28 @@
   // =====================================================================
   // AVVIO & LOGIN
   // =====================================================================
+  function loadCompanyProfileAsync() {
+    if (!window.ClwData || typeof window.ClwData.getCompany !== 'function') return;
+    window.ClwData.getCompany().then(supComp => {
+      if (!supComp) return;
+      State.company = {
+        ...DEFAULT_COMPANY,
+        companyName: supComp.company_name || DEFAULT_COMPANY.companyName,
+        displayName: supComp.display_name || supComp.company_name || DEFAULT_COMPANY.displayName,
+        vatNumber: supComp.vat_number || DEFAULT_COMPANY.vatNumber,
+        taxCode: supComp.tax_code || DEFAULT_COMPANY.taxCode,
+        address: supComp.address || DEFAULT_COMPANY.address,
+        postalCode: supComp.postal_code || DEFAULT_COMPANY.postalCode,
+        city: supComp.city || DEFAULT_COMPANY.city,
+        province: supComp.province || DEFAULT_COMPANY.province,
+        email: supComp.email || DEFAULT_COMPANY.email,
+        phone: supComp.phone || DEFAULT_COMPANY.phone,
+        website: supComp.website || DEFAULT_COMPANY.website,
+        legalNotes: supComp.footer_text || DEFAULT_COMPANY.legalNotes
+      };
+    }).catch(() => {});
+  }
+
   function showApp(user) {
     State.user = user;
     $('mLoginScreen').classList.add('hidden');
@@ -1753,6 +2139,7 @@
     const ag = getUserAgentCode(user);
     $('mHeaderUser').textContent = `${user.name || user.username}${ag ? ' · Agente ' + ag : ' · Amministrazione'}`;
 
+    loadCompanyProfileAsync();
     loadDraft();
     switchTab('clients');
   }
