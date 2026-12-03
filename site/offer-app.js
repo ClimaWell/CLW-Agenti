@@ -99,8 +99,13 @@ async function checkUserSession() {
   return currentUser;
 }
 
+const isAgentUserRole = (role) => {
+  const r = String(role || '').trim().toLowerCase();
+  return r === 'agent' || r === 'agente' || r === 'commerciale' || r === 'venditore';
+};
+
 const currentRole = () => {
-  if (currentUser && currentUser.role === 'agent') {
+  if (currentUser && isAgentUserRole(currentUser.role)) {
     return normalizeAgentCode(currentUser.agentCode) || 'AG01';
   }
   return $('roleSelect')?.value || (AGENTS[0]?.id || 'AG01');
@@ -110,7 +115,7 @@ const currentAgentId = () => currentRole().replace('AREA_', '');
 const currentAgent = () => {
   const agId = currentAgentId();
   if (agentById[agId]) return agentById[agId];
-  if (currentUser && currentUser.role === 'agent') {
+  if (currentUser && isAgentUserRole(currentUser.role)) {
     return {
       id: agId,
       name: currentUser.name || 'Agente',
@@ -359,7 +364,7 @@ function roleOptions() {
   const userSwitch = document.querySelector('.user-switch');
 
   // 1. SE L'UTENTE È UN AGENTE: NASCONDE IL MENU E BLOCCA LA VISTA OPERATIVA SULL'AGENTE STESSO!
-  if (user && userRole === 'agent') {
+  if (user && isAgentUserRole(userRole)) {
     let myAgent = AGENTS.find(a => normalizeAgentCode(a.id) === userAgentCode || normalizeAgentCode(a.code) === userAgentCode);
     if (!myAgent && user.name) {
       myAgent = AGENTS.find(a => (a.name || '').toLowerCase() === user.name.toLowerCase());

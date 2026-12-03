@@ -1325,6 +1325,21 @@
     $('mSubmitOrderBtn').onclick = submitOrderDocument;
   }
 
+  function isRealAgentCode(val) {
+    const s = String(val || '').trim().toUpperCase();
+    if (!s || s === '0') return false;
+    if (/^(ADM|ADMIN|MAG|CLI|B2B|WEB|SYS|TEST|UNASS)/i.test(s)) return false;
+    return /\d+/.test(s);
+  }
+
+  function resolveOrderAgentCode(user, customer) {
+    const userAg = String(user?.agentCode || user?.agent_code || '').trim();
+    if (isRealAgentCode(userAg)) return userAg;
+    const custAg = String(customer?.agent_code || customer?.agentId || '').trim();
+    if (isRealAgentCode(custAg)) return custAg;
+    return '';
+  }
+
   async function submitOrderDocument() {
     if (State.submitting || !State.selectedCustomer || State.cart.length === 0) return;
     State.submitting = true;
@@ -1337,7 +1352,7 @@
       const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
       const docNumber = `${prefix}-M-${stamp}`;
 
-      const agCode = String(State.user?.agentCode || State.user?.agent_code || State.selectedCustomer.agent_code || 'ADM01');
+      const agCode = resolveOrderAgentCode(State.user, State.selectedCustomer);
       const savedLines = State.cart.map(it => ({ ...it }));
       const linesPayload = savedLines.map(it => ({
         product: {
