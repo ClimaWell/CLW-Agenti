@@ -270,13 +270,13 @@
     }
   ];
 
-  // Regole Pagamento Predefinite (B2B Ri.Ba. 60-90gg vs Privati Obbligo Anticipato + Sconto Extra)
+  // Regole Pagamento Predefinite (Bonifico Bancario Anticipato + Pagamento alla Consegna/Ritiro, senza sconti extra pagamento)
   const DEFAULT_PAYMENT_RULES = {
-    extraDiscountCardPct: 4.0,
-    extraDiscountBankPct: 4.0, // Sconto Extra 4% applicato su Bonifico Bancario Anticipato
-    standardShippingCost: 6.99, // Costo trasporto corriere standard (modificabile dall'Amministratore)
-    companyIban: 'IT60 X054 2811 1010 0000 0123 456',
-    b2cAllowCard: false, // Disabilitato nella fase operativa: evita pagamenti test fittizi
+    extraDiscountCardPct: 0,
+    extraDiscountBankPct: 0,
+    standardShippingCost: 6.99, // Costo trasporto corriere standard
+    companyIban: 'IT78 J031 0438 1000 0000 0840 159',
+    b2cAllowCard: false,
     b2cAllowPrepaidBank: true,
     b2cAllowAssisted: true,
     b2bAccessMode: 'ALL_PIVA', // 'ALL_PIVA' oppure 'WHITELIST_ONLY'
@@ -325,9 +325,9 @@
       name: 'Daniele Lupi',
       role: 'Consulente Tecnico Senior',
       zone: 'Firenze & Toscana',
-      phone: '388 1299371',
-      telHref: 'tel:3881299371',
-      waNumber: '393881299371',
+      phone: '320-6768063',
+      telHref: 'tel:+393206768063',
+      waNumber: '393206768063',
       initials: 'DL'
     }
   };
@@ -372,7 +372,15 @@
       const saved = localStorage.getItem(STORAGE_KEY_PAY_RULES);
       if (saved) {
         const parsed = JSON.parse(saved);
-        EcomState.paymentRules = { ...DEFAULT_PAYMENT_RULES, ...parsed };
+        const merged = { ...DEFAULT_PAYMENT_RULES, ...parsed };
+        // Forza l'IBAN reale Climawell ed elimina vecchi sconti pagamento salvati in cache locale
+        merged.extraDiscountCardPct = 0;
+        merged.extraDiscountBankPct = 0;
+        merged.b2cAllowCard = false;
+        if (!merged.companyIban || String(merged.companyIban).replace(/\s+/g, '').startsWith('IT60X054')) {
+          merged.companyIban = DEFAULT_PAYMENT_RULES.companyIban;
+        }
+        EcomState.paymentRules = merged;
         return;
       }
     } catch (e) {}
@@ -439,9 +447,9 @@
       name: `Agente Climawell (${EcomState.context.agentCode})`,
       role: 'Consulente Commerciale & Tecnico',
       zone: 'Firenze & Toscana',
-      phone: '388 1299371',
-      telHref: 'tel:3881299371',
-      waNumber: '393881299371',
+      phone: '320-6768063',
+      telHref: 'tel:+393206768063',
+      waNumber: '393206768063',
       initials: 'CL'
     };
 
@@ -693,11 +701,10 @@
     updateCartIndicators();
     renderProductsGrid();
 
-    const extraPct = Number(EcomState.paymentRules.extraDiscountCardPct || 0);
     if (openCheckoutImmediately) {
       openOrderModal();
     } else {
-      showToast(`🛒 "${prod.code}" aggiunto al carrello! (${extraPct > 0 ? `-${extraPct}% Extra se paghi con Carta` : 'Pronto al checkout'})`);
+      showToast(`🛒 "${prod.code}" aggiunto al carrello! Pronto al checkout.`);
     }
   }
 
@@ -770,8 +777,6 @@
 
     const totalItems = lines.reduce((acc, l) => acc + l.qty, 0);
     const rawSubtotal = lines.reduce((acc, l) => acc + (l.price * l.qty), 0);
-    const cardPct = Number(EcomState.paymentRules.extraDiscountCardPct || 0);
-    const discountedSubtotal = rawSubtotal * (1 - cardPct / 100);
 
     const headerCount = document.getElementById('headerCartCount');
     const headerTotal = document.getElementById('headerCartTotal');
@@ -791,10 +796,7 @@
           floatingSummary.textContent = `Totale Carrello: € ${euro(rawSubtotal)} + IVA`;
         }
         if (floatingHint) {
-          const saveAmount = rawSubtotal - discountedSubtotal;
-          floatingHint.textContent = cardPct > 0
-            ? `🎁 Paga subito con Carta (-${cardPct}%): paghi solo € ${euro(discountedSubtotal)} + IVA (Risparmi € ${euro(saveAmount)}!)`
-            : `Spedizione rapida 24/48h o ritiro a banco`;
+          floatingHint.textContent = `Bonifico bancario anticipato o pagamento alla consegna • Spedizione 24/48h o ritiro a banco`;
         }
       } else {
         floatingBar.classList.add('hidden');
@@ -900,8 +902,6 @@
       return;
     }
 
-    const extraCardPct = Number(EcomState.paymentRules.extraDiscountCardPct || 0);
-
     grid.innerHTML = EcomState.filtered.map(p => {
       const isStock = p.stock > 0;
       const stockClass = isStock ? 'in-stock' : 'out-stock';
@@ -922,7 +922,6 @@
       const vatRate = 0.22;
       const displayPrice = isB2C ? p.price * (1 + vatRate) : p.price;
       const displayListPrice = p.listPrice > p.price ? (isB2C ? p.listPrice * (1 + vatRate) : p.listPrice) : 0;
-      const displayCardPrice = extraCardPct > 0 ? displayPrice * (1 - extraCardPct / 100) : displayPrice;
       const priceSubText = isB2C
         ? 'Prezzo IVA 22% Inclusa • Detraibile Casa/Ecobonus'
         : 'Prezzo Netto B2B + IVA • Sped. 24/48h o Ritiro Banco';
@@ -963,7 +962,6 @@
                 ` : ''}
                 <div style="display:flex; justify-content:space-between; align-items:baseline; width:100%;">
                   <span class="net-price">€ ${euro(displayPrice)}</span>
-                  ${extraCardPct > 0 ? `<span style="font-size:0.72rem; font-weight:800; color:#059669; background:#ecfdf5; padding:2px 6px; border-radius:4px;">💳 € ${euro(displayCardPrice)} (-${extraCardPct}% Carta)</span>` : ''}
                 </div>
                 <span class="price-sub">${priceSubText}</span>
               </div>
@@ -1101,7 +1099,7 @@
       const bannerTitle = document.getElementById('promoBannerTitle');
       const bannerDesc = document.getElementById('promoBannerDesc');
       if (bannerTitle) bannerTitle.textContent = `Offerta Diretta: ${found.seoTitle || found.description}`;
-      if (bannerDesc) bannerDesc.textContent = `Articolo Cod. ${found.code} (${found.brand}) a € ${euro(found.price)} + IVA (-${EcomState.paymentRules.extraDiscountCardPct}% Extra se paghi subito con Carta!).`;
+      if (bannerDesc) bannerDesc.textContent = `Articolo Cod. ${found.code} (${found.brand}) a € ${euro(found.price)} + IVA — Pronta consegna, pagamento con Bonifico Bancario Anticipato o alla consegna/ritiro.`;
 
       addToCart(found.code, 1, true);
     }
@@ -1235,31 +1233,17 @@
     if (canLink) canLink.setAttribute('href', canonical);
   }
 
-  // 8. CHECKOUT CARRELLO MULTI-PRODOTTO & LOGICA REGOLE PAGAMENTO (B2B RI.BA. vs PRIVATI)
+  // 8. CHECKOUT CARRELLO MULTI-PRODOTTO & LOGICA REGOLE PAGAMENTO
   function applyPaymentRulesToUiBanners() {
     const r = EcomState.paymentRules;
-    const cardPct = Number(r.extraDiscountCardPct || 0);
-    const bankPct = Number(r.extraDiscountBankPct || 0);
-
-    const promoTag = document.getElementById('promoExtraDiscountTag');
-    if (promoTag) {
-      promoTag.textContent = `🎁 SCONTO EXTRA -${cardPct}% SE PAGHI SUBITO CON CARTA • CONDIZIONI B2B RI.BA. ATTIVE`;
-    }
-    const promoPctText = document.getElementById('promoExtraPctText');
-    if (promoPctText) promoPctText.textContent = `${cardPct}% di Sconto Extra Immediato`;
-    const highlightExtra = document.getElementById('highlightExtraDiscount');
-    if (highlightExtra) highlightExtra.textContent = `💳 -${cardPct}% Sconto Extra Pagamento Immediato`;
-
-    const badgeCard = document.getElementById('badgeTabCardDiscount');
-    if (badgeCard) badgeCard.textContent = cardPct > 0 ? `🎁 SCONTO EXTRA -${cardPct}%` : 'IMMEDIATO';
-
-    const badgeBank = document.getElementById('badgeTabBankDiscount');
-    if (badgeBank) badgeBank.textContent = bankPct > 0 ? `🎁 SCONTO EXTRA -${bankPct}%` : 'ANTICIPATO';
 
     const ibanEl = document.getElementById('displayCompanyIban');
     if (ibanEl) ibanEl.textContent = r.companyIban || DEFAULT_PAYMENT_RULES.companyIban;
 
-    // Popola le opzioni di dilazione B2B abilitate dall'amministratore
+    const receiptIbanEl = document.getElementById('receiptIbanValue');
+    if (receiptIbanEl) receiptIbanEl.textContent = r.companyIban || DEFAULT_PAYMENT_RULES.companyIban;
+
+    // Popola le opzioni di dilazione B2B solo se presenti (es. vista amministrativa)
     const b2bSelect = document.getElementById('b2bDeferredTermSelect');
     if (b2bSelect) {
       const opts = [];
@@ -1443,18 +1427,22 @@
 
     const tabStripe = document.getElementById('tabStripeMethod');
     const tabBank = document.getElementById('tabPrepaidBankMethod');
+    const tabCod = document.getElementById('tabCodMethod');
     const tabAssisted = document.getElementById('tabAssistedMethod');
 
     const secStripe = document.getElementById('stripeCheckoutSection');
     const secBank = document.getElementById('prepaidBankCheckoutSection') || document.getElementById('prepaidBankSection');
+    const secCod = document.getElementById('codOrderSection');
     const secAssisted = document.getElementById('assistedOrderSection');
 
     tabStripe?.classList.toggle('active', target === 'stripe');
     tabBank?.classList.toggle('active', target === 'prepaid_bank');
+    tabCod?.classList.toggle('active', target === 'cod');
     tabAssisted?.classList.toggle('active', target === 'assisted');
 
     secStripe?.classList.toggle('hidden', target !== 'stripe');
     secBank?.classList.toggle('hidden', target !== 'prepaid_bank');
+    secCod?.classList.toggle('hidden', target !== 'cod');
     secAssisted?.classList.toggle('hidden', target !== 'assisted');
 
     evaluateBuyerAndPaymentAccess();
@@ -1466,14 +1454,8 @@
     const totalItems = lines.reduce((acc, l) => acc + l.qty, 0);
     const rawSubtotal = lines.reduce((acc, l) => acc + l.lineSubtotal, 0);
 
-    let extraDiscountPct = 0;
-    if (EcomState.activePaymentTab === 'stripe') {
-      extraDiscountPct = Number(EcomState.paymentRules.extraDiscountCardPct || 0);
-    } else if (EcomState.activePaymentTab === 'prepaid_bank') {
-      extraDiscountPct = Number(EcomState.paymentRules.extraDiscountBankPct || 0);
-    } else {
-      extraDiscountPct = 0; // Pagamento dilazionato Ri.Ba. 60-90gg non ha sconto cassa extra
-    }
+    // Nessuno sconto extra legato al metodo di pagamento
+    const extraDiscountPct = 0;
 
     // Modalità di consegna e calcolo spese di trasporto
     const deliverySelect = document.getElementById('orderDeliveryType');
@@ -1482,17 +1464,15 @@
     const standardShipping = Number(EcomState.paymentRules.standardShippingCost !== undefined ? EcomState.paymentRules.standardShippingCost : 6.99);
     const shippingCost = isPickup ? 0 : standardShipping;
 
-    const extraDiscountAmount = rawSubtotal * (extraDiscountPct / 100);
-    const goodsSubtotal = Math.max(0, rawSubtotal - extraDiscountAmount);
+    const extraDiscountAmount = 0;
+    const goodsSubtotal = rawSubtotal;
     const finalSubtotal = goodsSubtotal + shippingCost;
     const vatRate = 22;
     const vatAmount = finalSubtotal * (vatRate / 100);
     const grandTotal = finalSubtotal + vatAmount;
 
-    // Quanto risparmierebbe se passasse a Carta
-    const potentialCardPct = Number(EcomState.paymentRules.extraDiscountCardPct || 0);
-    const potentialCardSaveNet = rawSubtotal * (potentialCardPct / 100);
-    const potentialCardSaveGross = potentialCardSaveNet * 1.22;
+    const potentialCardPct = 0;
+    const potentialCardSaveGross = 0;
 
     return {
       lines,
@@ -1704,10 +1684,10 @@
           ``,
           `❌ Listino: € ${euro(prod.listPrice)}`,
           `✅ Prezzo Vetrina: € ${euro(prod.price)} + IVA`,
-          `🎁 SCONTO EXTRA -${cardPct}% PAGAMENTO IMMEDIATO: Solo € ${euro(discountedPrice)} + IVA pagando online con Carta!`,
-          `🚚 Spedizione rapida in 24/48h in tutta Italia o ritiro in sede.`,
+          `🏦 Pagamento con Bonifico Bancario Anticipato o alla Consegna / Ritiro a banco.`,
+          `🚚 Spedizione rapida in 24/48h in tutta Italia o ritiro in sede a Firenze.`,
           ``,
-          `🛒 Acquista ora in autonomia dal nostro Store Ufficiale:`,
+          `🛒 Acquista ora dal nostro Store Ufficiale:`,
           shareLink,
           ``,
           `#Climawell #Climatizzazione #PompeDiCalore #ArredoBagno #ProntaConsegna`
@@ -1721,16 +1701,16 @@
           ``,
           `💼 Condizioni riservate su Climawell Store:`,
           `• Prezzo Netto Vetrina: € ${euro(prod.price)} + IVA`,
-          `• Scegli tu al Checkout: usa il tuo pagamento abituale B2B (Ri.Ba. 60-90gg per clienti abilitati) oppure approfitta del -${cardPct}% di SCONTO EXTRA CASSA (€ ${euro(discountedPrice)} + IVA) con pagamento immediato!`,
+          `• Pagamento con Bonifico Bancario Anticipato o alla Consegna / Ritiro al banco di Firenze.`,
           ``,
-          `👉 Genera il tuo ordine in 1 clic (con spedizione diretta anche in cantiere):`,
+          `👉 Invia il tuo ordine online (con spedizione diretta anche in cantiere):`,
           shareLink
         ].join('\n');
       } else {
         copyText = [
           `Ciao! 👋 Ti segnalo questa promo in pronta consegna su *Climawell Store*:`,
           `*${prod.seoTitle || prod.description}* (Cod. ${prod.code})`,
-          `💶 Netto: *€ ${euro(prod.price)}* (+IVA) — oppure *€ ${euro(discountedPrice)}* con *-${cardPct}% Sconto Extra Pagamento Immediato*!`,
+          `💶 Netto: *€ ${euro(prod.price)}* (+IVA) — Pagamento con Bonifico Anticipato o alla Consegna/Ritiro.`,
           `Clicca qui per vedere la scheda o aggiungerlo al carrello: ${shareLink}`
         ].join('\n');
       }
@@ -1743,7 +1723,7 @@
     if (linkInput) linkInput.value = shareLink;
     if (copyArea) copyArea.value = copyText;
     if (embedBox) {
-      embedBox.value = `<!-- Vetrina E-Commerce Climawell Top 10 con Carrello & Sconto Extra -->\n<iframe src="${baseUrl}?agent=${encodeURIComponent(agent)}" width="100%" height="950" style="border:0; border-radius:12px; box-shadow:0 4px 20px rgba(0,0,0,0.08);" loading="lazy" title="Climawell Store Online"></iframe>`;
+      embedBox.value = `<!-- Vetrina E-Commerce Climawell Top 10 -->\n<iframe src="${baseUrl}?agent=${encodeURIComponent(agent)}" width="100%" height="950" style="border:0; border-radius:12px; box-shadow:0 4px 20px rgba(0,0,0,0.08);" loading="lazy" title="Climawell Store Online"></iframe>`;
     }
   }
 
@@ -2138,44 +2118,119 @@
     };
   }
 
-  // Salvataggio Ordine con Bonifico Anticipato (-2% Extra)
+  // Salvataggio Ordine con Bonifico Bancario Anticipato
   async function confirmPrepaidBankOrder() {
     const f = collectCustomerFormData();
     if (!validateCustomerForm(f)) return;
 
-    const fin = calculateCartFinancials();
-    const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const rand = Math.floor(100000 + Math.random() * 900000);
-    const orderNumber = `ORD-${f.agent}-${timestamp}-${rand}`;
-    const paymentLabel = `BONIFICO ANTICIPATO (Sconto Extra -${fin.extraDiscountPct}%)`;
+    const btn = document.getElementById('btnConfirmBankTransfer') || document.getElementById('btnConfirmPrepaidBank');
+    const originalText = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '⏳ Registrazione ordine in corso...';
+    }
 
-    const savedDoc = await logOrderCrm('bonifico_anticipato', f.customerName, fin, f.agent, {
-      order_number: orderNumber,
-      payment_label: paymentLabel,
-      stripe_charge_id: `BONIFICO-ANT-${rand}`
-    }, f);
+    try {
+      const fin = calculateCartFinancials();
+      const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const rand = Math.floor(100000 + Math.random() * 900000);
+      const orderNumber = `ORD-ECOM-${timestamp}-${rand}`;
+      const paymentLabel = 'BONIFICO BANCARIO ANTICIPATO';
+      const ibanVal = EcomState.paymentRules.companyIban || DEFAULT_PAYMENT_RULES.companyIban;
+      const waSummaryText = buildOrderMessage(`${paymentLabel} (Rif. ${orderNumber})`).text;
 
-    clearCart();
-    closeOrderModal();
-    openStripeReceiptModal({
-      title: 'Ordine con Bonifico Anticipato Registrato!',
-      subtitle: `Effettua il bonifico su IBAN ${EcomState.paymentRules.companyIban} indicando il numero ordine`,
-      orderId: savedDoc?.id || '',
-      orderNumber,
-      chargeId: paymentLabel,
-      connectedAccount: EcomState.paymentRules.companyIban,
-      productDesc: fin.lines.map(l => `${l.code} (x${l.qty})`).join(', '),
-      qty: fin.totalItems,
-      grandTotal: fin.grandTotal,
-      feeText: fin.extraDiscountPct > 0 ? `Sconto Extra -${fin.extraDiscountPct}% (-€ ${euro(fin.extraDiscountAmount)})` : 'Nessuno sconto extra',
-      customer: `${f.customerName} (${f.taxId})`,
-      shippingDest: f.deliveryType === 'RITIRO_BANCO' ? 'Ritiro al Banco Magazzino Climawell' : `${f.address}, ${f.cap} ${f.city} (${f.province})`,
-      agent: f.agent
-    });
-    showToast('✅ Ordine con Bonifico Anticipato registrato con Sconto Extra!');
+      const savedDoc = await logOrderCrm('bonifico_anticipato', f.customerName, fin, f.agent, {
+        order_number: orderNumber,
+        payment_label: paymentLabel,
+        stripe_charge_id: `BB-${rand}`
+      }, f);
+
+      clearCart();
+      closeOrderModal();
+      openStripeReceiptModal({
+        title: 'Ordine Registrato — Bonifico Bancario Anticipato',
+        subtitle: 'Il tuo ordine è stato registrato nel gestionale Climawell. Il nostro ufficio ti invierà la conferma d\'ordine; puoi effettuare il bonifico indicando il numero ordine nella causale.',
+        orderId: savedDoc?.id || '',
+        orderNumber,
+        chargeId: paymentLabel,
+        connectedAccount: ibanVal,
+        showIban: true,
+        iban: ibanVal,
+        waText: waSummaryText,
+        productDesc: fin.lines.map(l => `${l.code} (x${l.qty})`).join(', '),
+        qty: fin.totalItems,
+        grandTotal: fin.grandTotal,
+        feeText: 'Bonifico Bancario Anticipato',
+        customer: `${f.customerName} (${f.taxId})`,
+        shippingDest: f.deliveryType === 'RITIRO_BANCO' ? 'Ritiro al Banco Magazzino Climawell (Firenze)' : `${f.address}, ${f.cap} ${f.city} (${f.province})`,
+        agent: f.agent
+      });
+      showToast('✅ Ordine registrato con successo! Conferma in arrivo dal nostro ufficio.');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+      }
+    }
   }
 
-  // Salvataggio Ordine B2B con Pagamento Dilazionato (Ri.Ba. 60-90gg)
+  // Salvataggio Ordine con Pagamento alla Consegna o al Ritiro a Banco
+  async function confirmCodOrder() {
+    const f = collectCustomerFormData();
+    if (!validateCustomerForm(f)) return;
+
+    const btn = document.getElementById('btnConfirmCodOrder');
+    const originalText = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '⏳ Registrazione ordine in corso...';
+    }
+
+    try {
+      const fin = calculateCartFinancials();
+      const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const rand = Math.floor(100000 + Math.random() * 900000);
+      const orderNumber = `ORD-ECOM-${timestamp}-${rand}`;
+      const paymentLabel = f.deliveryType === 'RITIRO_BANCO'
+        ? 'PAGAMENTO AL RITIRO A BANCO (FIRENZE)'
+        : 'PAGAMENTO ALLA CONSEGNA (CORRIERE)';
+      const waSummaryText = buildOrderMessage(`${paymentLabel} (Rif. ${orderNumber})`).text;
+
+      const savedDoc = await logOrderCrm('pagamento_consegna', f.customerName, fin, f.agent, {
+        order_number: orderNumber,
+        payment_label: paymentLabel,
+        stripe_charge_id: `COD-${rand}`
+      }, f);
+
+      clearCart();
+      closeOrderModal();
+      openStripeReceiptModal({
+        title: 'Ordine Registrato — Pagamento alla Consegna',
+        subtitle: 'Il tuo ordine è stato registrato nel gestionale Climawell. Il nostro ufficio ti contatterà per la conferma d\'ordine e i dettagli di consegna/ritiro.',
+        orderId: savedDoc?.id || '',
+        orderNumber,
+        chargeId: paymentLabel,
+        connectedAccount: 'Climawell S.r.l.',
+        showIban: false,
+        waText: waSummaryText,
+        productDesc: fin.lines.map(l => `${l.code} (x${l.qty})`).join(', '),
+        qty: fin.totalItems,
+        grandTotal: fin.grandTotal,
+        feeText: paymentLabel,
+        customer: `${f.customerName} (${f.taxId})`,
+        shippingDest: f.deliveryType === 'RITIRO_BANCO' ? 'Ritiro al Banco Magazzino Climawell (Firenze)' : `${f.address}, ${f.cap} ${f.city} (${f.province})`,
+        agent: f.agent
+      });
+      showToast('✅ Ordine registrato con successo! Conferma in arrivo dal nostro ufficio.');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+      }
+    }
+  }
+
+  // Salvataggio Ordine B2B con Pagamento Dilazionato (vista amministrativa)
   async function confirmB2bDeferredOrder() {
     const b2bCheck = isCustomerAuthorizedForB2bDeferred();
     if (!b2bCheck.allowed) {
@@ -2189,7 +2244,7 @@
     const fin = calculateCartFinancials();
     const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const rand = Math.floor(100000 + Math.random() * 900000);
-    const orderNumber = `ORD-${f.agent}-${timestamp}-${rand}`;
+    const orderNumber = `ORD-ECOM-${timestamp}-${rand}`;
     const paymentLabel = `${f.b2bDeferredTerm} (Cliente B2B P.IVA)`;
 
     const savedDoc = await logOrderCrm('b2b_riba_deferred', f.customerName, fin, f.agent, {
@@ -2207,6 +2262,7 @@
       orderNumber,
       chargeId: f.b2bDeferredTerm,
       connectedAccount: 'Contabilità B2B Climawell S.r.l.',
+      showIban: false,
       productDesc: fin.lines.map(l => `${l.code} (x${l.qty})`).join(', '),
       qty: fin.totalItems,
       grandTotal: fin.grandTotal,
@@ -2222,11 +2278,11 @@
     const f = collectCustomerFormData();
     if (!validateCustomerForm(f)) return;
 
-    const payDesc = EcomState.buyerType === 'B2B' ? f.b2bDeferredTerm : 'Ordine Assistito';
+    const payDesc = EcomState.activePaymentTab === 'cod' ? 'Pagamento alla Consegna / Ritiro' : 'Bonifico Bancario Anticipato';
     const order = buildOrderMessage(payDesc);
     logOrderCrm('whatsapp', order.customer, order.financials, order.agent, { payment_label: payDesc }, f);
 
-    const companyPhone = (window.CLIMAWELL_CONFIG && window.CLIMAWELL_CONFIG.whatsappOrderPhone) || '393881299371';
+    const companyPhone = '393206768063';
     const waUrl = `https://wa.me/${companyPhone}?text=${encodeURIComponent(order.text)}`;
     window.open(waUrl, '_blank');
     clearCart();
@@ -2238,7 +2294,7 @@
     const f = collectCustomerFormData();
     if (!validateCustomerForm(f)) return;
 
-    const payDesc = EcomState.buyerType === 'B2B' ? f.b2bDeferredTerm : 'Ordine Assistito';
+    const payDesc = EcomState.activePaymentTab === 'cod' ? 'Pagamento alla Consegna / Ritiro' : 'Bonifico Bancario Anticipato';
     const order = buildOrderMessage(payDesc);
     logOrderCrm('email', order.customer, order.financials, order.agent, { payment_label: payDesc }, f);
 
@@ -2252,9 +2308,9 @@
     closeOrderModal();
   }
 
-  // Pagamento Immediato con Carta: Disabilitata simulazione di test per la sicurezza operativa
+  // Pagamento con Carta temporaneamente disabilitato
   async function processStripeDirectCharge() {
-    showToast('ℹ️ Il terminale per carte di credito è in fase di certificazione bancaria Stripe. Seleziona "Bonifico Bancario Anticipato" per confermare subito l\'ordine con lo Sconto Extra (-4%)!', 6000);
+    showToast('ℹ️ Al momento sono attivi Bonifico Bancario Anticipato e Pagamento alla Consegna / Ritiro.', 5000);
     switchPaymentMethodTab('prepaid_bank');
   }
 
@@ -2264,91 +2320,167 @@
       if (el) el.textContent = val;
     };
 
-    if (data.title) setTxt('receiptModalTitle', data.title);
-    if (data.subtitle) setTxt('receiptModalSubtitle', data.subtitle);
-    setTxt('receiptOrderNumber', data.orderNumber || 'ORD-ECOM');
-    setTxt('receiptChargeId', data.chargeId);
-    setTxt('receiptConnectedAccount', data.connectedAccount);
-    setTxt('receiptProductDesc', data.productDesc);
-    setTxt('receiptQty', `${data.qty} pz`);
-    setTxt('receiptTotalAmount', `€ ${euro(data.grandTotal)}`);
-    setTxt('receiptFeeAmount', data.feeText || '');
-    setTxt('receiptCustomerName', data.customer);
-    setTxt('receiptShippingDest', data.shippingDest || '-');
-    setTxt('receiptAgentCode', data.agent);
+    const orderNum = data.orderNumber || 'ORD-ECOM';
+    const totalFormatted = `€ ${euro(data.grandTotal)}`;
+    const trackUrl = `/e-com/tracking.html?num=${encodeURIComponent(orderNum)}`;
 
-    const trackBtn = document.getElementById('btnGoToTracking');
-    if (trackBtn) {
-      const trackParam = data.orderNumber ? `num=${encodeURIComponent(data.orderNumber)}` : `id=${encodeURIComponent(data.orderId)}`;
-      trackBtn.href = `/tracking-ordine.html?${trackParam}`;
+    // 1. Popola il nuovo modal pubblico (#receiptModal)
+    if (data.title) setTxt('receiptTitle', data.title);
+    if (data.subtitle) setTxt('receiptSubtitle', data.subtitle);
+    setTxt('receiptOrderNum', orderNum);
+    setTxt('receiptCustomer', data.customer || '');
+    setTxt('receiptProducts', `${data.productDesc || ''} (${data.qty || 1} pz)`);
+    setTxt('receiptPayment', data.chargeId || '');
+    setTxt('receiptAmount', totalFormatted);
+    setTxt('receiptDelivery', data.shippingDest || '-');
+
+    const ibanBox = document.getElementById('receiptIbanBox');
+    const ibanValEl = document.getElementById('receiptIbanValue');
+    if (ibanBox) {
+      ibanBox.classList.toggle('hidden', !data.showIban);
+    }
+    if (ibanValEl && data.iban) {
+      ibanValEl.textContent = data.iban;
     }
 
-    const modal = document.getElementById('stripeReceiptModal');
+    const waBtn = document.getElementById('btnReceiptWhatsApp');
+    if (waBtn) {
+      const ag = KNOWN_AGENTS[data.agent] || KNOWN_AGENTS['1136'];
+      const msg = data.waText || `Buongiorno Daniele, ho appena inviato l'ordine ${orderNum} su Climawell Store (${data.productDesc}) - Totale ${totalFormatted} (${data.chargeId}). Cliente: ${data.customer}.`;
+      waBtn.href = `https://wa.me/${ag.waNumber}?text=${encodeURIComponent(msg)}`;
+    }
+
+    const trackBtnNew = document.getElementById('btnReceiptTrackOrder');
+    if (trackBtnNew) {
+      trackBtnNew.href = trackUrl;
+    }
+
+    // 2. Mantieni compatibilità con la vista amministrativa (#stripeReceiptModal)
+    if (data.title) setTxt('receiptModalTitle', data.title);
+    if (data.subtitle) setTxt('receiptModalSubtitle', data.subtitle);
+    setTxt('receiptOrderNumber', orderNum);
+    setTxt('receiptChargeId', data.chargeId || '');
+    setTxt('receiptConnectedAccount', data.connectedAccount || '');
+    setTxt('receiptProductDesc', data.productDesc || '');
+    setTxt('receiptQty', `${data.qty || 1} pz`);
+    setTxt('receiptTotalAmount', totalFormatted);
+    setTxt('receiptFeeAmount', data.feeText || '');
+    setTxt('receiptCustomerName', data.customer || '');
+    setTxt('receiptShippingDest', data.shippingDest || '-');
+    setTxt('receiptAgentCode', data.agent || '1136');
+
+    const trackBtnLegacy = document.getElementById('btnGoToTracking');
+    if (trackBtnLegacy) {
+      trackBtnLegacy.href = trackUrl;
+    }
+
+    const modal = document.getElementById('receiptModal') || document.getElementById('stripeReceiptModal');
     if (modal) modal.classList.add('active');
   }
 
-  // Registrazione Multi-Riga su Supabase (documents + document_lines) e LocalStorage per Gestione Ordini & Magazzino
+  // Registrazione Multi-Riga su Supabase (documents + document_lines -> sincronizzazione automatica PLUS2000 OCL/ORCL)
   async function logOrderCrm(channel, customerName, financials, agentCode, paymentDetails = null, formData = null) {
     try {
       const f = formData || collectCustomerFormData();
       const fin = financials || calculateCartFinancials();
-      const orderNum = paymentDetails?.order_number || `ORD-${agentCode}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100000 + Math.random() * 900000)}`;
-      const discountFactor = 1 - (fin.extraDiscountPct / 100);
+      const orderNum = paymentDetails?.order_number || `ORD-ECOM-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100000 + Math.random() * 900000)}`;
+      const agInfo = KNOWN_AGENTS[String(agentCode || '1136')] || KNOWN_AGENTS['1136'];
 
-      // Costruisce tutte le righe articolo (document_lines) per il magazzino / picking / DDT
-      const documentLinesPayload = fin.lines.map((l, idx) => {
-        const netUnitAfterExtra = Number((l.unitPrice * discountFactor).toFixed(2));
-        const lineTotAfterExtra = Number((netUnitAfterExtra * l.qty).toFixed(2));
-        return {
-          line_number: idx + 1,
-          product_code: l.code,
+      // Righe articolo per ClwData.createDocument (compatibile con Supabase document_lines e sync PLUS2000)
+      const clwLines = fin.lines.map((l) => ({
+        product: {
+          code: l.code,
           description: l.title,
-          brand: l.brand,
-          qty: l.qty,
-          unit_list_price: Number(l.unitListPrice.toFixed(2)),
-          discount_1: fin.extraDiscountPct,
-          unit_net_price: netUnitAfterExtra,
-          line_total: lineTotAfterExtra,
-          vat_rate: l.vat || 22
-        };
-      });
+          brand: l.brand || 'CLIMAWELL',
+          um: 'PZ',
+          price: Number(l.unitPrice.toFixed(2)),
+          vat: l.vat || 22
+        },
+        qty: l.qty,
+        discounts: [0, 0, 0, 0],
+        extraDiscount: 0,
+        markup: 0,
+        net: Number(l.lineSubtotal.toFixed(2))
+      }));
 
-      const paymentTermsText = paymentDetails?.payment_label ||
-        (channel === 'stripe_direct_charge' ? `CARTA STRIPE (${paymentDetails?.stripe_charge_id})` : `ORDINE E-COM (${channel.toUpperCase()})`);
+      // Aggiunge riga spese di spedizione se non è ritiro a banco (così i totali su PLUS2000 combaciano al centesimo)
+      if (!fin.isPickup && fin.shippingCost > 0) {
+        clwLines.push({
+          product: {
+            code: 'TRASP',
+            description: 'Spese di Spedizione Corriere Espresso 24/48h',
+            brand: 'CLIMAWELL',
+            um: 'NR',
+            price: Number(fin.shippingCost.toFixed(2)),
+            vat: 22
+          },
+          qty: 1,
+          discounts: [0, 0, 0, 0],
+          extraDiscount: 0,
+          markup: 0,
+          net: Number(fin.shippingCost.toFixed(2))
+        });
+      }
+
+      const documentLinesPayload = clwLines.map((cl, idx) => ({
+        line_number: idx + 1,
+        product_code: cl.product.code,
+        description: cl.product.description,
+        brand: cl.product.brand,
+        qty: cl.qty,
+        unit_list_price: cl.product.price,
+        discount_1: 0,
+        unit_net_price: cl.product.price,
+        line_total: cl.net,
+        vat_rate: cl.product.vat || 22
+      }));
+
+      const paymentTermsText = paymentDetails?.payment_label || `ORDINE E-COM (${channel.toUpperCase()})`;
+      const destText = f.deliveryType === 'RITIRO_BANCO'
+        ? 'RITIRO A BANCO FIRENZE'
+        : `${f.address}, ${f.cap} ${f.city} (${f.province})`;
+
+      // Le prime 100 battute finiscono anche nel campo Note di DocRig su PLUS2000
+      const notesText = [
+        `ECOM ${customerName}`,
+        f.phone ? `Tel ${f.phone}` : '',
+        paymentTermsText,
+        `Profilo: ${f.buyerType}`,
+        `CF/PIVA: ${f.taxId}`,
+        f.email ? `Email: ${f.email}` : '',
+        f.sdi ? `SDI/PEC: ${f.sdi}` : '',
+        `Consegna (${f.deliveryType}): ${destText}`,
+        f.notes ? `Note cliente: ${f.notes}` : ''
+      ].filter(Boolean).join(' | ');
 
       let savedDoc = null;
       if (window.ClwData && typeof window.ClwData.createDocument === 'function') {
         try {
-          savedDoc = await window.ClwData.createDocument(
-            {
-              doc_type: 'order',
-              doc_number: orderNum,
-              status: channel === 'stripe_direct_charge' ? 'approved' : 'submitted',
-              customer_name: customerName,
-              agent_code: agentCode,
-              agent_name: `Agente ${agentCode}`,
-              total_net: Number(fin.finalSubtotal.toFixed(2)),
-              vat_rate: fin.vatRate,
-              total_vat: Number(fin.vatAmount.toFixed(2)),
-              total_gross: Number(fin.grandTotal.toFixed(2)),
-              payment_terms: paymentTermsText,
-              shipping_address: f.address || 'Ritiro a Banco',
-              shipping_city: f.city ? `${f.cap} ${f.city} (${f.province})` : '',
-              carrier_name: f.deliveryType || 'CORRIERE ESPRESSO',
-              notes: [
-                `Profilo: ${f.buyerType}`,
-                `CF/PIVA: ${f.taxId}`,
-                fin.extraDiscountPct > 0 ? `Sconto Extra Pag. Immediato: -${fin.extraDiscountPct}% (-€ ${euro(fin.extraDiscountAmount)})` : '',
-                f.email ? `Email: ${f.email}` : '',
-                f.phone ? `Tel: ${f.phone}` : '',
-                f.sdi ? `SDI/PEC: ${f.sdi}` : '',
-                f.notes ? `Note: ${f.notes}` : ''
-              ].filter(Boolean).join(' | ')
+          savedDoc = await window.ClwData.createDocument({
+            documentType: 'OCL',
+            number: orderNum,
+            customer: {
+              id: '',
+              code: '',
+              name: customerName
             },
-            documentLinesPayload
-          );
+            agent: {
+              id: agInfo.code,
+              code: agInfo.code,
+              name: agInfo.name
+            },
+            lines: clwLines,
+            totals: {
+              net: Number(fin.finalSubtotal.toFixed(2)),
+              vat: Number(fin.vatAmount.toFixed(2)),
+              grand: Number(fin.grandTotal.toFixed(2))
+            },
+            paymentMethod: paymentTermsText,
+            validityDays: 30,
+            notes: notesText
+          });
         } catch (dbErr) {
-          console.warn('[E-COM] Salvataggio diretto documents non riuscito, uso fallback locale:', dbErr);
+          console.warn('[E-COM] Salvataggio diretto Supabase documents non riuscito, salvo in fallback locale:', dbErr);
         }
       }
 
@@ -2360,14 +2492,15 @@
         id: savedDoc?.id || ('loc_' + Date.now()),
         doc_number: orderNum,
         created_at: new Date().toISOString(),
-        status: channel === 'stripe_direct_charge' ? 'approved' : 'submitted',
+        status: 'Inviato',
+        saved_to_cloud: Boolean(savedDoc?.savedToCloud),
         customer_name: customerName,
         buyer_type: f.buyerType,
         tax_id: f.taxId,
         email: f.email,
         phone: f.phone,
         sdi: f.sdi,
-        agent_code: agentCode,
+        agent_code: agInfo.code,
         payment_terms: paymentTermsText,
         shipping_address: f.address,
         shipping_city: `${f.cap || ''} ${f.city || ''} (${f.province || ''})`.trim(),
@@ -2377,41 +2510,13 @@
         qty: fin.totalItems,
         total_net: Number(fin.finalSubtotal.toFixed(2)),
         total_gross: Number(fin.grandTotal.toFixed(2)),
-        extra_discount_pct: fin.extraDiscountPct,
-        stripe_charge_id: paymentDetails?.stripe_charge_id || null,
+        extra_discount_pct: 0,
         document_lines: documentLinesPayload,
-        notes: f.notes
+        notes: notesText
       };
       localOrders.unshift(localRecord);
       localStorage.setItem('clw_ecom_orders_local', JSON.stringify(localOrders.slice(0, 50)));
       localStorage.setItem(`clw_doc_lines_${orderNum}`, JSON.stringify(documentLinesPayload));
-
-      if (window.ClwData && typeof window.ClwData.saveOrder === 'function') {
-        await window.ClwData.saveOrder({
-          source: 'ECOM_B2B',
-          channel,
-          orderNumber: orderNum,
-          agentCode,
-          customerName,
-          buyerType: f.buyerType,
-          taxId: f.taxId,
-          email: f.email,
-          phone: f.phone,
-          paymentTerms: paymentTermsText,
-          shippingAddress: `${f.address}, ${f.cap} ${f.city} (${f.province})`,
-          items: documentLinesPayload.map(dl => ({
-            code: dl.product_code,
-            description: dl.description,
-            qty: dl.qty,
-            price: dl.unit_net_price
-          })),
-          totalAmount: Number(fin.finalSubtotal.toFixed(2)),
-          stripeDirectCharge: paymentDetails,
-          createdAt: new Date().toISOString()
-        }).catch(() => {});
-      }
-
-      sendAutomaticOrderEmail(localRecord, fin, paymentDetails).catch(() => {});
 
       return savedDoc || localRecord;
     } catch (e) {
@@ -2420,91 +2525,29 @@
     }
   }
 
-  async function sendAutomaticOrderEmail(orderRecord, fin, paymentDetails) {
-    const trackingUrl = `${window.location.origin}/tracking-ordine.html?num=${encodeURIComponent(orderRecord.doc_number)}`;
-    const rowsHtml = fin.lines.map(l => `
-      <tr>
-        <td style="padding:6px 8px; border-bottom:1px solid #e2e8f0;"><strong>${escapeHtml(l.code)}</strong> — ${escapeHtml(l.title)}</td>
-        <td style="padding:6px 8px; border-bottom:1px solid #e2e8f0; text-align:center;">${l.qty}</td>
-        <td style="padding:6px 8px; border-bottom:1px solid #e2e8f0; text-align:right;">€ ${euro(l.lineSubtotal)}</td>
-      </tr>
-    `).join('');
-
-    const emailHtml = `
-      <div style="font-family: Arial, sans-serif; max-width: 620px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
-        <div style="background: #0f172a; color: #ffffff; padding: 20px; text-align: center;">
-          <h2 style="margin: 0; color: #38bdf8;">CLIMAWELL STORE</h2>
-          <p style="margin: 5px 0 0 0; font-size: 14px; color: #cbd5e1;">Conferma Ricezione Ordine ${escapeHtml(orderRecord.doc_number)}</p>
-        </div>
-        <div style="padding: 24px; color: #1e293b; line-height: 1.6;">
-          <p>Gentile <strong>${escapeHtml(orderRecord.customer_name)}</strong>,</p>
-          <p>Il tuo ordine <strong>${escapeHtml(orderRecord.doc_number)}</strong> è stato registrato e trasmesso al reparto logistica Climawell.</p>
-          <table style="width:100%; border-collapse:collapse; font-size:13px; margin:14px 0;">
-            <thead>
-              <tr style="background:#f1f5f9;">
-                <th style="padding:6px 8px; text-align:left;">Articolo</th>
-                <th style="padding:6px 8px; text-align:center;">Q.tà</th>
-                <th style="padding:6px 8px; text-align:right;">Importo</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-          <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; margin: 16px 0;">
-            ${fin.extraDiscountPct > 0 ? `<p style="margin:4px 0; color:#059669;">🎁 <strong>Sconto Extra Pagamento Anticipato (-${fin.extraDiscountPct}%):</strong> - € ${euro(fin.extraDiscountAmount)}</p>` : ''}
-            <p style="margin: 4px 0;">💶 <strong>Totale Ordine (IVA incl.):</strong> <span style="color:#059669; font-weight:bold;">€ ${euro(orderRecord.total_gross)}</span></p>
-            <p style="margin: 4px 0;">💳 <strong>Condizione Pagamento:</strong> ${escapeHtml(orderRecord.payment_terms || '')}</p>
-            <p style="margin: 4px 0;">📍 <strong>Destinazione:</strong> ${escapeHtml(orderRecord.shipping_address)} - ${escapeHtml(orderRecord.shipping_city)}</p>
-          </div>
-          <div style="text-align: center; margin: 22px 0;">
-            <a href="${trackingUrl}" style="background: #0284c7; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-weight: bold; display: inline-block;">
-              🚚 Segui lo Stato del tuo Ordine in Tempo Reale
-            </a>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const payload = {
-      action: 'sendOrderConfirmation',
-      orderNumber: orderRecord.doc_number,
-      customerEmail: orderRecord.email,
-      customerName: orderRecord.customer_name,
-      agentCode: orderRecord.agent_code,
-      subject: `✅ Conferma Ordine Climawell ${orderRecord.doc_number}`,
-      htmlContent: emailHtml,
-      textContent: `Conferma Ordine Climawell ${orderRecord.doc_number} - Totale IVA incl.: € ${euro(orderRecord.total_gross)} - Tracking: ${trackingUrl}`,
-      to: [
-        ...(orderRecord.email ? [{ email: orderRecord.email, name: orderRecord.customer_name }] : []),
-        { email: 'commerciale@climawell.it', name: 'Ufficio Commerciale Climawell' }
-      ]
-    };
-
-    try {
-      const resp = await fetch('/.netlify/functions/notify-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (resp.ok) return;
-    } catch (e) {}
-  }
-
   function printReceiptDocument() {
-    const orderNum = document.getElementById('receiptOrderNumber')?.textContent || 'ORD-ECOM';
-    const chargeId = document.getElementById('receiptChargeId')?.textContent || '';
-    const itemDesc = document.getElementById('receiptProductDesc')?.textContent || '';
-    const qty = document.getElementById('receiptQty')?.textContent || '1';
-    const total = document.getElementById('receiptTotalAmount')?.textContent || '€ 0,00';
-    const customer = document.getElementById('receiptCustomerName')?.textContent || '';
-    const shipping = document.getElementById('receiptShippingDest')?.textContent || '';
-    const agent = document.getElementById('receiptAgentCode')?.textContent || '1136';
+    const orderNum = document.getElementById('receiptOrderNum')?.textContent
+      || document.getElementById('receiptOrderNumber')?.textContent || 'ORD-ECOM';
+    const paymentLabel = document.getElementById('receiptPayment')?.textContent
+      || document.getElementById('receiptChargeId')?.textContent || '';
+    const itemDesc = document.getElementById('receiptProducts')?.textContent
+      || document.getElementById('receiptProductDesc')?.textContent || '';
+    const qty = document.getElementById('receiptQty')?.textContent || '';
+    const total = document.getElementById('receiptAmount')?.textContent
+      || document.getElementById('receiptTotalAmount')?.textContent || '€ 0,00';
+    const customer = document.getElementById('receiptCustomer')?.textContent
+      || document.getElementById('receiptCustomerName')?.textContent || '';
+    const shipping = document.getElementById('receiptDelivery')?.textContent
+      || document.getElementById('receiptShippingDest')?.textContent || '';
+    const isBankTransfer = paymentLabel.toUpperCase().includes('BONIFICO');
+    const ibanText = EcomState.paymentRules.companyIban || DEFAULT_PAYMENT_RULES.companyIban;
 
     const html = `
       <!DOCTYPE html>
       <html>
       <head>
         <meta charset="utf-8">
-        <title>Riepilogo Ordine ${orderNum}</title>
+        <title>Riepilogo Ordine ${escapeHtml(orderNum)}</title>
         <style>
           @page { size: A4; margin: 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 20px; color: #1e293b; line-height: 1.5; font-size: 14px; }
@@ -2512,7 +2555,8 @@
           .brand { font-size: 22px; font-weight: 800; color: #0284c7; margin-bottom: 4px; }
           .badge { background: #ecfdf5; color: #059669; border: 1px solid #10b981; padding: 5px 12px; border-radius: 20px; font-weight: 700; font-size: 12px; display: inline-block; }
           .info-block { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; }
-          .info-row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+          .info-row { display: flex; justify-content: space-between; margin-bottom: 6px; gap: 12px; }
+          .iban-block { background: #eff6ff; border: 1px solid #93c5fd; border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; }
           .table { width: 100%; border-collapse: collapse; margin: 24px 0; }
           .table th, .table td { padding: 12px 14px; text-align: left; border-bottom: 1px solid #e2e8f0; }
           .table th { background: #f1f5f9; color: #475569; font-size: 12px; text-transform: uppercase; font-weight: 700; }
@@ -2525,33 +2569,40 @@
         <div class="header">
           <div>
             <div class="brand">CLIMAWELL STORE — RIEPILOGO ORDINE</div>
-            <div style="font-size: 13px; color: #64748b;">Commerciante Venditore: Climawell S.r.l.</div>
+            <div style="font-size: 13px; color: #64748b;">Climawell S.r.l. • Via delle Tre Pietre 2/C, Firenze (FI) • P.IVA 04732490489</div>
           </div>
           <div style="text-align: right;">
-            <div class="badge">${escapeHtml(chargeId)}</div>
+            <div class="badge">${escapeHtml(paymentLabel)}</div>
             <div style="font-size: 15px; font-weight: 800; margin-top: 8px;">${escapeHtml(orderNum)}</div>
             <div style="font-size: 12px; color: #64748b;">Data: ${new Date().toLocaleDateString('it-IT')}</div>
           </div>
         </div>
         <div class="info-block">
-          <h3 style="margin: 0 0 10px 0; font-size: 15px; color: #0f172a;">Dati Acquirente & Consegna</h3>
+          <h3 style="margin: 0 0 10px 0; font-size: 15px; color: #0f172a;">Dati Acquirente &amp; Consegna</h3>
           <div class="info-row"><span style="color:#64748b;">Cliente / Intestatario:</span><strong>${escapeHtml(customer)}</strong></div>
-          <div class="info-row"><span style="color:#64748b;">Destinazione Spedizione:</span><strong>${escapeHtml(shipping)}</strong></div>
-          <div class="info-row"><span style="color:#64748b;">Modalità Pagamento:</span><code>${escapeHtml(chargeId)}</code></div>
-          <div class="info-row"><span style="color:#64748b;">Agente di Riferimento:</span><strong>${escapeHtml(agent)}</strong></div>
+          <div class="info-row"><span style="color:#64748b;">Destinazione Spedizione / Ritiro:</span><strong>${escapeHtml(shipping)}</strong></div>
+          <div class="info-row"><span style="color:#64748b;">Modalità Pagamento:</span><strong>${escapeHtml(paymentLabel)}</strong></div>
         </div>
+        ${isBankTransfer ? `
+        <div class="iban-block">
+          <h3 style="margin: 0 0 8px 0; font-size: 14px; color: #0b3b60;">🏦 Coordinate Bancarie per Bonifico Anticipato</h3>
+          <div><strong>Intestatario:</strong> CLIMAWELL S.r.l.</div>
+          <div><strong>IBAN:</strong> <code style="font-size:15px; font-weight:700; color:#0284c7;">${escapeHtml(ibanText)}</code></div>
+          <div style="font-size:12px; color:#475569; margin-top:4px;">Causale: <strong>Ordine ${escapeHtml(orderNum)}</strong></div>
+        </div>
+        ` : ''}
         <table class="table">
           <thead>
             <tr>
               <th>Articoli Ordinati</th>
-              <th style="width: 120px; text-align: center;">Tot. Pezzi</th>
-              <th style="width: 140px; text-align: right;">Importo IVA Incl.</th>
+              ${qty ? '<th style="width: 100px; text-align: center;">Q.tà</th>' : ''}
+              <th style="width: 150px; text-align: right;">Totale IVA Incl.</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><strong>${escapeHtml(itemDesc)}</strong></td>
-              <td style="text-align: center;">${escapeHtml(qty)}</td>
+              ${qty ? `<td style="text-align: center;">${escapeHtml(qty)}</td>` : ''}
               <td style="text-align: right; font-weight: 700;">${escapeHtml(total)}</td>
             </tr>
           </tbody>
@@ -2561,7 +2612,7 @@
           <div><strong>${escapeHtml(total)}</strong></div>
         </div>
         <div class="footer">
-          Climawell S.r.l. — Gestione Rete Vendite — Tel. 055-4289074 — commerciale@climawell.it
+          Climawell S.r.l. — Via delle Tre Pietre 2/C, Firenze — P.IVA 04732490489 — Assistenza: 320-6768063 — commerciale@climawell.it
         </div>
       </body>
       </html>
@@ -2665,7 +2716,7 @@
     }
 
     if (waBtn) {
-      const ag = KNOWN_AGENTS[EcomState.context.agentCode] || { waNumber: '393881299371', name: 'Daniele Lupi' };
+      const ag = KNOWN_AGENTS[EcomState.context.agentCode] || { waNumber: '393206768063', name: 'Daniele Lupi' };
       const waMsg = `Buongiorno Daniele, vorrei maggiori informazioni su un prodotto Climawell Store: "${prod.code} - ${prod.seoTitle || prod.description}".`;
       waBtn.href = `https://wa.me/${ag.waNumber}?text=${encodeURIComponent(waMsg)}`;
       const waSpan = waBtn.querySelector('span');
@@ -2786,7 +2837,7 @@
     document.getElementById('btnBuyerTypeB2C')?.addEventListener('click', () => {
       EcomState.buyerType = 'B2C';
       if (EcomState.activePaymentTab === 'assisted') {
-        switchPaymentMethodTab('stripe');
+        switchPaymentMethodTab('prepaid_bank');
       } else {
         evaluateBuyerAndPaymentAccess();
         updateOrderSummary();
@@ -2981,11 +3032,16 @@
     document.getElementById('btnCloseReceipt')?.addEventListener('click', () => {
       document.getElementById('stripeReceiptModal')?.classList.remove('active');
     });
+    document.getElementById('btnReceiptClose')?.addEventListener('click', () => {
+      document.getElementById('receiptModal')?.classList.remove('active');
+    });
     document.getElementById('btnPrintReceipt')?.addEventListener('click', printReceiptDocument);
+    document.getElementById('btnReceiptPrintA4')?.addEventListener('click', printReceiptDocument);
 
-    // Tab Selezione Metodo di Pagamento (3 opzioni: Bonifico Anticipato -4%, Carta Stripe in attivazione, Dilazione B2B Ri.Ba. 60-90gg)
+    // Tab Selezione Metodo di Pagamento (Bonifico Bancario Anticipato + Pagamento alla Consegna/Ritiro)
     document.getElementById('tabStripeMethod')?.addEventListener('click', () => switchPaymentMethodTab('stripe'));
     document.getElementById('tabPrepaidBankMethod')?.addEventListener('click', () => switchPaymentMethodTab('prepaid_bank'));
+    document.getElementById('tabCodMethod')?.addEventListener('click', () => switchPaymentMethodTab('cod'));
     document.getElementById('tabAssistedMethod')?.addEventListener('click', () => switchPaymentMethodTab('assisted'));
 
     document.getElementById('btnSwitchToBankTransfer')?.addEventListener('click', () => switchPaymentMethodTab('prepaid_bank'));
@@ -3001,6 +3057,7 @@
     document.getElementById('btnConfirmStripePayment')?.addEventListener('click', processStripeDirectCharge);
     document.getElementById('btnConfirmPrepaidBank')?.addEventListener('click', confirmPrepaidBankOrder);
     document.getElementById('btnConfirmBankTransfer')?.addEventListener('click', confirmPrepaidBankOrder);
+    document.getElementById('btnConfirmCodOrder')?.addEventListener('click', confirmCodOrder);
     document.getElementById('btnConfirmB2bRibaOrder')?.addEventListener('click', confirmB2bDeferredOrder);
     document.getElementById('btnConfirmB2bDeferred')?.addEventListener('click', confirmB2bDeferredOrder);
     document.getElementById('btnConfirmViaWhatsApp')?.addEventListener('click', sendOrderViaWhatsApp);

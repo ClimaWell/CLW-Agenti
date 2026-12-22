@@ -454,11 +454,11 @@
 
     <!-- Pulsanti Assistenza Rapida -->
     <div class="support-actions">
-      <a href="https://wa.me/393351234567?text=Richiesta%20informazioni%20su%20ordine%20" target="_blank" class="btn-support-wa" id="waSupportLink">
-        💬 Chatta con l'Agente su WhatsApp
+      <a href="https://wa.me/393206768063?text=Buongiorno%20Daniele%2C%20vorrei%20informazioni%20sul%20mio%20ordine%20Climawell%20Store." target="_blank" class="btn-support-wa" id="waSupportLink">
+        💬 Chatta su WhatsApp (320-6768063)
       </a>
-      <a href="tel:0554289074" class="btn-support-phone">
-        📞 Chiama Magazzino Climawell (055-4289074)
+      <a href="tel:+393206768063" class="btn-support-phone">
+        📞 Chiama Assistenza Store (320-6768063)
       </a>
       <a href="mailto:commerciale@climawell.it" class="btn-back-catalog">
         ✉️ Invia Email all'Ufficio Commerciale (commerciale@climawell.it)
@@ -467,12 +467,13 @@
   </main>
 
   <!-- Script Supabase & Logica Tracking -->
+  <script src="/config/companyConfig.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="../js/data.js"></script>
+  <script src="/supabaseClient.js?v=20261222-ecom1"></script>
   <script>
     (async function() {
       const urlParams = new URLSearchParams(window.location.search);
-      const queryOrder = urlParams.get('order');
+      const queryOrder = urlParams.get('num') || urlParams.get('order');
       const queryEmail = urlParams.get('email');
 
       const inputSearch = document.getElementById('trackSearchInput');
@@ -604,7 +605,7 @@
       function updateWhatsAppLink(orderNum) {
         const wa = document.getElementById('waSupportLink');
         if (wa) {
-          wa.href = `https://wa.me/393351234567?text=${encodeURIComponent(`Buongiorno, vorrei informazioni sull'ordine ${orderNum}`)}`;
+          wa.href = `https://wa.me/393206768063?text=${encodeURIComponent(`Buongiorno Daniele, vorrei informazioni sull'ordine ${orderNum}`)}`;
         }
       }
     })();

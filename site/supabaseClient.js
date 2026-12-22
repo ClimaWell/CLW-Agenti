@@ -1187,11 +1187,12 @@
     async createDocument({ documentType, number, customer, agent, lines, totals, paymentMethod, validityDays, notes }) {
       const client = initClient();
       const tp = documentType === 'order' || documentType === 'OCL' ? 'OCL' : 'OFC';
+      const rawCustCode = String(customer?.id || customer?.code || '').trim();
       const docPayload = {
         document_type: tp,
         number: number,
         document_date: new Date().toISOString().slice(0, 10),
-        customer_code: customer?.id || customer?.code || '',
+        customer_code: rawCustCode || null,
         customer_name: customer?.name || 'Cliente',
         agent_code: agent?.id || agent?.code || '',
         agent_name: agent?.name || 'Agente',
@@ -1247,12 +1248,25 @@
         }
       } catch {}
 
+      let savedToCloud = false;
+      let lastError = null;
       if (client) {
         try {
-          const { error: docErr } = await client.from('documents').upsert(docPayload, { onConflict: 'number' });
-          if (docErr) console.warn('[Supabase] Errore inserimento testata documento:', docErr);
+          let { error: docErr } = await client.from('documents').upsert(docPayload, { onConflict: 'number' });
+          if (docErr && docPayload.customer_code) {
+            // Fallback se customer_code non è ancora presente in tabella customers (vincolo FK)
+            const fallbackPayload = { ...docPayload, customer_code: null };
+            const retryDoc = await client.from('documents').upsert(fallbackPayload, { onConflict: 'number' });
+            docErr = retryDoc.error;
+          }
+          if (docErr) {
+            lastError = docErr;
+            console.warn('[Supabase] Errore inserimento testata documento:', docErr);
+          } else {
+            savedToCloud = true;
+          }
 
-          if (formattedLines.length > 0) {
+          if (!docErr && formattedLines.length > 0) {
             await client.from('document_lines').delete().eq('document_number', number);
             let { error: linesErr } = await client.from('document_lines').insert(formattedLines);
             if (linesErr) {
@@ -1264,11 +1278,12 @@
             if (linesErr) console.warn('[Supabase] Errore inserimento righe documento:', linesErr);
           }
         } catch (e) {
+          lastError = e;
           console.warn('[Supabase] Errore salvataggio documento:', e);
         }
       }
 
-      return { ok: true, number, total: docPayload.total };
+      return { ok: true, savedToCloud, number, total: docPayload.total, error: lastError };
     },
 
     // --- AUTENTICAZIONE & CONTROLLO ACCESSI (app_users) ---
