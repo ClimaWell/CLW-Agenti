@@ -9,6 +9,30 @@
   const STORAGE_KEY_TOP10 = 'clw_ecom_top10_bf_v3';
   const STORAGE_KEY_CART = 'clw_ecom_cart_v1';
   const STORAGE_KEY_PAY_RULES = 'clw_ecom_payment_rules_v1';
+  const STORAGE_KEY_ONLY_SHOWCASE = 'clw_ecom_only_showcase_v1';
+  const R2_IMAGES_BASE_URL = 'https://media.ordersgo.net/_images/';
+  const MAX_SHOWCASE_ITEMS = 30;
+  const IS_ADMIN_PAGE = window.location.pathname.toLowerCase().includes('index-amm')
+    || Boolean(document.getElementById('vetrinaManagerModal'));
+
+  function resolveEcomImageUrl(raw) {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    const low = val.toLowerCase();
+    if (low.startsWith('http://') || low.startsWith('https://') || low.startsWith('/') || low.startsWith('data:image')) {
+      return val;
+    }
+    for (const pref of ['r2:', 'cf:', '_images/', '/_images/']) {
+      if (low.startsWith(pref)) {
+        const fname = val.slice(pref.length).replace(/^[/\\]+/, '').trim();
+        return fname ? `${R2_IMAGES_BASE_URL}${encodeURIComponent(fname)}` : '';
+      }
+    }
+    if (!val.includes('\\') && !val.includes('/') && /\.(png|jpe?g|webp|gif|avif)$/i.test(val)) {
+      return `${R2_IMAGES_BASE_URL}${encodeURIComponent(val)}`;
+    }
+    return '';
+  }
 
   // Configurazione Ufficiale Articoli Black Friday Core Equipment & Climawell Store (-50%)
   const DEFAULT_TOP10_CONFIG = [
@@ -292,6 +316,10 @@
     products: [],
     filtered: [],
     top10Config: [],
+    onlyShowcasePublic: false,
+    cloudSynced: false,
+    hasLocalUnsynced: false,
+    cloudUpdatedAt: null,
     cart: [], // Array di { code, qty }
     paymentRules: { ...DEFAULT_PAYMENT_RULES },
     buyerType: 'B2B', // 'B2B' (Azienda P.IVA) oppure 'B2C' (Privato C.F.)
@@ -339,6 +367,8 @@
     loadSavedCart();
     parseUrlContext();
     setupEventListeners();
+    await loadCloudTop10Config();
+    updateCloudSyncBanner();
     await loadCatalog();
     applyPaymentRulesToUiBanners();
     checkPromoOrCartHighlight();
@@ -346,14 +376,17 @@
     updateSeoStructuredDataAndMeta();
   });
 
-  // 0. Caricamento Configurazioni (Top 10, Regole Pagamento, Carrello)
+  // 0. Caricamento Configurazioni (Vetrina da Supabase + fallback locale, Regole Pagamento, Carrello)
   function loadSavedTop10Config() {
     try {
+      const savedOnly = localStorage.getItem(STORAGE_KEY_ONLY_SHOWCASE);
+      if (savedOnly === 'true') EcomState.onlyShowcasePublic = true;
       const saved = localStorage.getItem(STORAGE_KEY_TOP10);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          EcomState.top10Config = parsed.slice(0, 24);
+          EcomState.top10Config = parsed.slice(0, MAX_SHOWCASE_ITEMS);
+          EcomState.hasLocalUnsynced = true;
           return;
         }
       }
@@ -361,10 +394,100 @@
     EcomState.top10Config = JSON.parse(JSON.stringify(DEFAULT_TOP10_CONFIG));
   }
 
+  async function loadCloudTop10Config() {
+    if (!window.ClwData || typeof window.ClwData.getEcomShowcase !== 'function') return;
+    try {
+      const cloud = await window.ClwData.getEcomShowcase();
+      if (cloud && Array.isArray(cloud.items) && cloud.items.length > 0) {
+        EcomState.top10Config = cloud.items.slice(0, MAX_SHOWCASE_ITEMS);
+        EcomState.onlyShowcasePublic = Boolean(cloud.onlyShowcasePublic);
+        EcomState.cloudSynced = true;
+        EcomState.hasLocalUnsynced = false;
+        EcomState.cloudUpdatedAt = cloud.updatedAt || null;
+        saveTop10ConfigToStorage();
+      } else {
+        EcomState.cloudSynced = false;
+      }
+    } catch (e) {
+      console.warn('[E-COM] Fallback su configurazione vetrina locale:', e);
+    }
+  }
+
   function saveTop10ConfigToStorage() {
     try {
-      localStorage.setItem(STORAGE_KEY_TOP10, JSON.stringify(EcomState.top10Config.slice(0, 24)));
+      localStorage.setItem(STORAGE_KEY_TOP10, JSON.stringify(EcomState.top10Config.slice(0, MAX_SHOWCASE_ITEMS)));
+      localStorage.setItem(STORAGE_KEY_ONLY_SHOWCASE, EcomState.onlyShowcasePublic ? 'true' : 'false');
     } catch (e) {}
+  }
+
+  async function saveTop10ConfigToCloud() {
+    saveTop10ConfigToStorage();
+    if (!window.ClwData || typeof window.ClwData.saveEcomShowcase !== 'function') {
+      return { ok: false, error: 'Supabase non disponibile in questa pagina' };
+    }
+    const payload = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      onlyShowcasePublic: Boolean(EcomState.onlyShowcasePublic),
+      items: EcomState.top10Config.slice(0, MAX_SHOWCASE_ITEMS).map(item => ({
+        ...item,
+        imageUrl: resolveEcomImageUrl(item.imageUrl) || String(item.imageUrl || '').trim(),
+        hidden: Boolean(item.hidden)
+      }))
+    };
+    const res = await window.ClwData.saveEcomShowcase(payload);
+    if (res && res.ok) {
+      EcomState.cloudSynced = true;
+      EcomState.hasLocalUnsynced = false;
+      EcomState.cloudUpdatedAt = payload.updatedAt;
+    }
+    updateCloudSyncBanner();
+    return res || { ok: false, error: 'Risposta non valida' };
+  }
+
+  function updateCloudSyncBanner() {
+    const bar = document.getElementById('cloudSyncStatusBar');
+    const txt = document.getElementById('cloudSyncStatusText');
+    const btn = document.getElementById('btnQuickPublishCloud');
+    const chk = document.getElementById('chkOnlyShowcasePublic');
+    if (chk) chk.checked = Boolean(EcomState.onlyShowcasePublic);
+
+    const visibleCount = EcomState.top10Config.filter(x => !x.hidden).length;
+    const countPill = document.getElementById('countTop10');
+    if (countPill) countPill.textContent = String(visibleCount);
+    const seoSub = document.getElementById('seoItemsCountText');
+    if (seoSub) seoSub.textContent = `${visibleCount} Prodotti visibili online su Supabase`;
+
+    if (!IS_ADMIN_PAGE) {
+      const allBtn = document.querySelector('.cat-pill[data-cat="ALL"]');
+      const swAll = document.getElementById('btnSwitchToAllCatalog');
+      if (allBtn) allBtn.style.display = EcomState.onlyShowcasePublic ? 'none' : '';
+      if (swAll) swAll.style.display = EcomState.onlyShowcasePublic ? 'none' : '';
+    }
+
+    if (!bar || !txt) return;
+    if (EcomState.cloudSynced) {
+      bar.style.background = '#ecfdf5';
+      bar.style.borderColor = '#6ee7b7';
+      bar.style.color = '#065f46';
+      const when = EcomState.cloudUpdatedAt
+        ? new Date(EcomState.cloudUpdatedAt).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+        : 'ora';
+      txt.innerHTML = `☁️ <strong>Vetrina Sincronizzata su Supabase:</strong> tutti i clienti online (Instagram/TikTok) vedono questi <strong>${visibleCount} articoli</strong>${EcomState.onlyShowcasePublic ? ' (solo vetrina attiva)' : ''} • Aggiornata: ${when}`;
+      if (btn) btn.style.display = 'none';
+    } else if (EcomState.hasLocalUnsynced) {
+      bar.style.background = '#fffbeb';
+      bar.style.borderColor = '#fcd34d';
+      bar.style.color = '#92400e';
+      txt.innerHTML = `⚠️ <strong>Attenzione: hai ${EcomState.top10Config.length} articoli salvati solo su questo PC!</strong> Clicca il tasto a destra per pubblicarli subito su Supabase e renderli visibili a tutti i clienti Instagram.`;
+      if (btn) btn.style.display = 'inline-flex';
+    } else {
+      bar.style.background = '#eff6ff';
+      bar.style.borderColor = '#93c5fd';
+      bar.style.color = '#1e3a8a';
+      txt.innerHTML = `☁️ <strong>Vetrina Cloud pronta:</strong> modifica gli articoli da "Gestisci Vetrina &amp; Foto" e clicca Salva per pubblicare su Supabase.`;
+      if (btn) btn.style.display = 'inline-flex';
+    }
   }
 
   function loadSavedPaymentRules() {
@@ -531,8 +654,8 @@
       const price = parseFloat(p.price || p.prezzoNetto || p.net_price || p.list_price || p.prezzo || 0);
       const listPrice = parseFloat(p.list_price || p.prezzoListino || (price > 0 ? price * 1.28 : 0));
       const stock = parseInt(p.stock !== undefined ? p.stock : (p.giacenza !== undefined ? p.giacenza : 5), 10);
-      const rawImg = String(p.imageUrl || p.image_url || p.imageRef || '').trim();
-      const validUrl = (rawImg.startsWith('http://') || rawImg.startsWith('https://') || rawImg.startsWith('/') || rawImg.startsWith('data:image')) ? rawImg : '';
+      const rawImg = String(p.imageUrl || p.image_url || p.imageRef || p.image_ref || '').trim();
+      const validUrl = resolveEcomImageUrl(rawImg);
 
       return {
         id: p.id || code,
@@ -562,27 +685,32 @@
     });
 
     const featuredItems = [];
-    const top10List = EcomState.top10Config.slice(0, 24);
+    const top10List = EcomState.top10Config.slice(0, MAX_SHOWCASE_ITEMS);
 
     top10List.forEach((cfg, idx) => {
       const key = String(cfg.code || '').trim().toUpperCase();
       const dbMatch = byCode.get(key);
+      const resolvedCfgImg = resolveEcomImageUrl(cfg.imageUrl);
 
       if (dbMatch) {
         dbMatch.isFeaturedTop10 = true;
+        dbMatch.isHiddenInShowcase = Boolean(cfg.hidden);
         dbMatch.top10Rank = idx + 1;
         dbMatch.seoTitle = cfg.seoTitle || dbMatch.seoTitle || dbMatch.description;
         dbMatch.seoDescription = cfg.seoDescription || dbMatch.seoDescription;
         dbMatch.highlights = (cfg.highlights && cfg.highlights.length) ? cfg.highlights : getDefaultHighlights(dbMatch);
-        dbMatch.badge = cfg.badge || `⭐ Top ${idx + 1} Vetrina`;
-        if (cfg.imageUrl && cfg.imageUrl.trim()) {
-          dbMatch.imageUrl = cfg.imageUrl.trim();
+        dbMatch.badge = cfg.badge || `⭐ In Offerta`;
+        if (resolvedCfgImg) {
+          dbMatch.imageUrl = resolvedCfgImg;
         }
         if (cfg.price && Number(cfg.price) > 0) {
           dbMatch.price = Number(cfg.price);
         }
         if (cfg.listPrice && Number(cfg.listPrice) > dbMatch.price) {
           dbMatch.listPrice = Number(cfg.listPrice);
+        }
+        if (cfg.stock !== undefined && cfg.stock !== null && cfg.stock !== '') {
+          dbMatch.stock = Number(cfg.stock);
         }
         if (cfg.brand) dbMatch.brand = cfg.brand.toUpperCase();
         if (cfg.family) dbMatch.family = cfg.family.toUpperCase();
@@ -598,23 +726,26 @@
           seoTitle: cfg.seoTitle || cfg.description || cfg.code,
           seoDescription: cfg.seoDescription || `${cfg.seoTitle || cfg.code} in pronta consegna su Climawell Store.`,
           highlights: (cfg.highlights && cfg.highlights.length) ? cfg.highlights : getDefaultHighlights(cfg),
-          badge: cfg.badge || `⭐ Top ${idx + 1} Vetrina`,
+          badge: cfg.badge || `⭐ In Offerta`,
           brand: (cfg.brand || 'CLIMAWELL').toUpperCase(),
           family: (cfg.family || 'CLIMA').toUpperCase(),
           price,
           listPrice,
           stock: cfg.stock !== undefined ? Number(cfg.stock) : 6,
-          imageUrl: cfg.imageUrl || '',
+          minQty: cfg.minQty || 1,
+          imageUrl: resolvedCfgImg,
           vat: 22,
           isFeaturedTop10: true,
+          isHiddenInShowcase: Boolean(cfg.hidden),
           top10Rank: idx + 1
         });
       }
     });
 
     const remainingItems = Array.from(byCode.values());
+    const visibleFeaturedCount = featuredItems.filter(x => !x.isHiddenInShowcase).length;
     const countBadge = document.getElementById('countTop10');
-    if (countBadge) countBadge.textContent = String(featuredItems.length);
+    if (countBadge) countBadge.textContent = String(visibleFeaturedCount);
 
     return [...featuredItems, ...remainingItems];
   }
@@ -818,6 +949,10 @@
     }
 
     let list = EcomState.products.filter(p => {
+      // Rispetta visibilità decisa dall'Amministratore
+      if (p.isHiddenInShowcase) return false;
+      if (!IS_ADMIN_PAGE && EcomState.onlyShowcasePublic && !p.isFeaturedTop10) return false;
+
       if (q) {
         const matchQuery =
           p.code.toLowerCase().includes(q) ||
@@ -830,15 +965,21 @@
           if (!p.isFeaturedTop10) return false;
         } else if (cat === 'STOCK') {
           if (p.stock <= 0) return false;
+        } else if (cat === 'ATTREZZATURA') {
+          const text = (p.description + ' ' + p.family + ' ' + p.brand + ' ' + p.seoTitle).toUpperCase();
+          if (!(text.includes('ATTREZZ') || text.includes('POMPA') || text.includes('CORE') || text.includes('AZOTO') || text.includes('BILANCIA') || text.includes('FLANGIA'))) return false;
+        } else if (cat === 'LAVAGGIO') {
+          const text = (p.description + ' ' + p.family + ' ' + p.brand + ' ' + p.seoTitle).toUpperCase();
+          if (!(text.includes('LAVAGG') || text.includes('SPRAY') || text.includes('IGIEN') || text.includes('DETERG') || text.includes('SENTINEL') || text.includes('DEFANG'))) return false;
         } else if (cat === 'CLIMA') {
           const text = (p.description + ' ' + p.family + ' ' + p.brand + ' ' + p.seoTitle).toUpperCase();
-          if (!(text.includes('CLIMA') || text.includes('SPLIT') || text.includes('BARRIERA') || text.includes('BTU') || text.includes('CONDIZIONATORE'))) return false;
+          if (!(text.includes('CLIMA') || text.includes('SPLIT') || text.includes('BARRIERA') || text.includes('BTU') || text.includes('CONDIZIONATORE') || text.includes('CONDENSA') || text.includes('ASPEN'))) return false;
         } else if (cat === 'POMPE') {
           const text = (p.description + ' ' + p.family + ' ' + p.seoTitle).toUpperCase();
-          if (!(text.includes('POMP') || text.includes('CALORE') || text.includes('IDRONIC') || text.includes('ALTHERMA') || text.includes('SCALDACQUA') || text.includes('FANCOIL'))) return false;
+          if (!(text.includes('POMP') || text.includes('CALORE') || text.includes('IDRONIC') || text.includes('ALTHERMA') || text.includes('SCALDACQUA') || text.includes('FANCOIL') || text.includes('CALDAIA') || text.includes('MIGO'))) return false;
         } else if (cat === 'ARREDO' || cat === '2B') {
           const text = (p.description + ' ' + p.family + ' ' + p.brand + ' ' + p.seoTitle).toUpperCase();
-          if (!(text.includes('DOCC') || text.includes('BOX') || text.includes('BAGNO') || text.includes('ARREDO') || text.includes('TERMO'))) return false;
+          if (!(text.includes('DOCC') || text.includes('BOX') || text.includes('BAGNO') || text.includes('ARREDO') || text.includes('TERMO') || text.includes('PAFFONI') || text.includes('GEBERIT'))) return false;
         }
       }
 
@@ -865,7 +1006,7 @@
     });
 
     if (cat === 'TOP10' && !q) {
-      list = list.slice(0, 24);
+      list = list.slice(0, MAX_SHOWCASE_ITEMS);
     } else {
       list = list.slice(0, 48);
     }
@@ -1786,23 +1927,56 @@
     }
   }
 
-  function renderCatalogSearchResults(query) {
+  let _catalogSearchSeq = 0;
+  const _liveSearchCache = new Map();
+
+  async function renderCatalogSearchResults(query) {
     const container = document.getElementById('catalogSearchResultsGrid');
     if (!container) return;
 
-    const q = String(query || '').toLowerCase().trim();
+    const mySeq = ++_catalogSearchSeq;
+    const q = String(query || '').trim();
+    const qLow = q.toLowerCase();
     const topCodes = new Set(EcomState.top10Config.map(c => String(c.code).toUpperCase()));
 
-    // Elenco prodotti disponibili nel catalogo non ancora in vetrina
-    const matches = (EcomState.products || [])
+    let sourceList = (EcomState.products || [])
       .filter(p => !topCodes.has(p.code.toUpperCase()))
-      .filter(p => !q || p.code.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q) || (p.brand || '').toLowerCase().includes(q))
+      .filter(p => !qLow || p.code.toLowerCase().includes(qLow) || (p.description || '').toLowerCase().includes(qLow) || (p.brand || '').toLowerCase().includes(qLow));
+
+    // Se l'utente digita almeno 2 caratteri, cerca in tempo reale su TUTTO il magazzino Supabase (6.400+ articoli)
+    if (q.length >= 2 && window.ClwData && typeof window.ClwData.getProducts === 'function') {
+      if (sourceList.length === 0) {
+        container.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:24px; color:#0284c7; font-size:0.85rem;">⏳ Ricerca in corso su tutto il catalogo Supabase/PLUS2000...</div>`;
+      }
+      try {
+        const remoteRaw = await window.ClwData.getProducts({ search: q, limit: 60 });
+        if (mySeq !== _catalogSearchSeq) return;
+        const remoteNorm = normalizeCatalog(remoteRaw || []);
+        const byCode = new Map();
+        sourceList.forEach(p => byCode.set(p.code.toUpperCase(), p));
+        remoteNorm.forEach(p => {
+          const k = p.code.toUpperCase();
+          if (!topCodes.has(k)) {
+            byCode.set(k, p);
+            _liveSearchCache.set(k, p);
+          }
+        });
+        sourceList = Array.from(byCode.values());
+      } catch (e) {
+        console.warn('[E-COM] Ricerca live Supabase fallback locale:', e);
+      }
+    }
+
+    if (mySeq !== _catalogSearchSeq) return;
+    // Priorità agli articoli con giacenza positiva
+    const matches = sourceList
+      .sort((a, b) => (b.stock || 0) - (a.stock || 0))
       .slice(0, 60);
 
     if (matches.length === 0) {
       container.innerHTML = `
         <div style="grid-column: 1 / -1; text-align:center; padding:30px; color:#64748b; font-size:0.85rem;">
-          ${q ? `Nessun articolo trovato per "<strong>${escapeHtml(q)}</strong>". Prova a cercare per codice o marca.` : 'Nessun articolo disponibile da aggiungere o tutti gli articoli sono già in vetrina.'}
+          ${q ? `Nessun articolo trovato per "<strong>${escapeHtml(q)}</strong>". Prova a cercare per codice (es. AQUA, MIGO, PAFBLU) o marca.` : 'Digita codice, nome o marca per cercare tra tutti gli articoli in magazzino.'}
         </div>
       `;
       return;
@@ -1810,11 +1984,14 @@
 
     container.innerHTML = matches.map(p => {
       const thumb = p.imageUrl || getSmartProductVisual(p);
+      const stockBadge = p.stock > 0
+        ? `<span style="color:#059669; font-weight:700;">🟢 Giac: ${p.stock} pz</span>`
+        : `<span style="color:#d97706;">🟡 Su ordinazione</span>`;
       return `
         <div class="catalog-result-card">
           <img src="${thumb}" alt="${escapeHtml(p.code)}" class="catalog-card-thumb" onerror="this.onerror=null; this.src='${getSmartProductVisual(p)}'">
           <div class="catalog-card-info">
-            <div class="catalog-card-code">${escapeHtml(p.code)} · ${escapeHtml(p.brand || 'CLIMAWELL')}</div>
+            <div class="catalog-card-code">${escapeHtml(p.code)} · ${escapeHtml(p.brand || 'CLIMAWELL')} · ${stockBadge}</div>
             <div class="catalog-card-title" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</div>
             <div class="catalog-card-price">€ ${euro(p.price)} <small style="color:#64748b; font-weight:normal;">+ IVA</small></div>
           </div>
@@ -1827,11 +2004,12 @@
   }
 
   window.ClwEcomAddProductToTop10 = function(code) {
-    if (EcomState.top10Config.length >= 24) {
-      showToast('⚠️ Hai già 20 articoli in vetrina. Rimuovine uno prima di aggiungerne un altro.');
+    if (EcomState.top10Config.length >= MAX_SHOWCASE_ITEMS) {
+      showToast(`⚠️ Hai già ${MAX_SHOWCASE_ITEMS} articoli in vetrina. Rimuovine uno prima di aggiungerne un altro.`);
       return;
     }
-    const found = (EcomState.products || []).find(p => p.code.toUpperCase() === String(code).toUpperCase());
+    const key = String(code || '').toUpperCase();
+    const found = (EcomState.products || []).find(p => p.code.toUpperCase() === key) || _liveSearchCache.get(key);
     if (!found) {
       showToast('⚠️ Articolo non trovato nel catalogo.');
       return;
@@ -1842,18 +2020,19 @@
       seoTitle: found.description,
       seoDescription: found.description,
       highlights: getDefaultHighlights(found),
-      badge: '🖤 Black Friday Promo',
+      badge: '⭐ In Offerta',
       brand: found.brand || 'CLIMAWELL',
       family: found.family || 'CLIMA',
       price: found.price || 0,
-      listPrice: found.listPrice || (found.price ? found.price * 1.3 : 0),
-      stock: found.stock || 10,
-      imageUrl: found.imageUrl || ''
+      listPrice: found.listPrice || (found.price ? Math.round(found.price * 1.3 * 100) / 100 : 0),
+      stock: found.stock !== undefined ? found.stock : 10,
+      imageUrl: found.imageUrl || '',
+      hidden: false
     });
 
     renderVetrinaManagerList();
     switchVetrinaTab('current');
-    showToast(`✅ Articolo "${found.code}" aggiunto alla Vetrina! Modifica il prezzo se necessario.`);
+    showToast(`✅ Articolo "${found.code}" aggiunto! Imposta prezzo/foto e poi clicca "Salva & Pubblica su Supabase".`);
   };
 
   window.ClwEcomMoveTop10 = function(index, direction) {
@@ -1864,40 +2043,52 @@
     renderVetrinaManagerList();
   };
 
+  window.ClwEcomToggleHiddenTop10 = function(index) {
+    if (!EcomState.top10Config[index]) return;
+    EcomState.top10Config[index].hidden = !EcomState.top10Config[index].hidden;
+    renderVetrinaManagerList();
+  };
+
   window.ClwEcomRemoveTop10 = function(index) {
     EcomState.top10Config.splice(index, 1);
     renderVetrinaManagerList();
-    showToast('🗑 Articolo rimosso dalla Vetrina.');
+    showToast('🗑 Articolo rimosso dalla Vetrina (ricorda di cliccare Salva & Pubblica).');
   };
 
   function renderVetrinaManagerList() {
     const tbody = document.getElementById('managerTop10TableBody');
     const container = document.getElementById('managerTop10List');
     const counter = document.getElementById('managerTop10Counter');
-    const list = EcomState.top10Config.slice(0, 24);
+    const list = EcomState.top10Config.slice(0, MAX_SHOWCASE_ITEMS);
 
-    if (counter) counter.textContent = `${list.length} / 12`;
+    if (counter) {
+      const vis = list.filter(x => !x.hidden).length;
+      counter.textContent = `${vis} visibili / ${list.length} tot (max ${MAX_SHOWCASE_ITEMS})`;
+    }
 
     // 1. Rendering Tabella se presente managerTop10TableBody (layout index-amm.html)
     if (tbody) {
       if (list.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="8" style="text-align:center; padding:30px; color:#64748b;">
+            <td colspan="9" style="text-align:center; padding:30px; color:#64748b;">
               Nessun articolo in vetrina al momento. Clicca in alto su <strong>"🔍 Cerca e Aggiungi dal Listino Generale"</strong> per sceglierne uno!
             </td>
           </tr>
         `;
       } else {
         tbody.innerHTML = list.map((item, idx) => {
-          const thumbSrc = item.imageUrl || getSmartProductVisual(item);
+          const resolvedThumb = resolveEcomImageUrl(item.imageUrl);
+          const thumbSrc = resolvedThumb || getSmartProductVisual(item);
           const titleVal = item.seoTitle || item.description || '';
           const priceVal = Number(item.price || 0);
           const listPriceVal = Number(item.listPrice || (priceVal * 1.3));
           const stockVal = Number(item.stock !== undefined ? item.stock : 10);
+          const isHidden = Boolean(item.hidden);
+          const rawImgVal = String(item.imageUrl || '');
 
           return `
-            <tr data-idx="${idx}">
+            <tr data-idx="${idx}" style="${isHidden ? 'opacity:0.55; background:#f8fafc;' : ''}">
               <td style="text-align:center;">
                 <div style="display:flex; flex-direction:column; align-items:center; gap:2px;">
                   <button type="button" style="border:none; background:none; cursor:pointer; font-size:0.75rem; color:#64748b;" onclick="window.ClwEcomMoveTop10(${idx}, -1)" ${idx === 0 ? 'disabled style="opacity:0.2;"' : ''} title="Sposta su">▲</button>
@@ -1906,7 +2097,8 @@
                 </div>
               </td>
               <td style="text-align:center;">
-                <img src="${thumbSrc}" alt="${escapeHtml(item.code)}" style="width:40px; height:40px; object-fit:contain; border-radius:4px; background:#f8fafc; border:1px solid #e2e8f0;" onerror="this.onerror=null; this.src='${getSmartProductVisual(item)}'">
+                <img id="tblThumb_${idx}" src="${thumbSrc}" alt="${escapeHtml(item.code)}" style="width:42px; height:42px; object-fit:contain; border-radius:4px; background:#f8fafc; border:1px solid #e2e8f0; display:block; margin:0 auto 4px;" onerror="this.onerror=null; this.src='${getSmartProductVisual(item)}'">
+                <input type="text" data-field="imageUrl" data-idx="${idx}" value="${escapeHtml(rawImgVal)}" placeholder="miniaqua.png o https://..." title="Scrivi solo il nome file caricato su media.ordersgo.net (es. miniaqua.png) oppure un URL https://" style="width:115px; font-size:0.7rem; padding:3px 5px; border:1px solid #cbd5e1; border-radius:4px;">
               </td>
               <td>
                 <strong style="font-family:monospace; color:#0284c7; display:block; font-size:0.85rem;">${escapeHtml(item.code)}</strong>
@@ -1923,6 +2115,11 @@
               </td>
               <td style="text-align:center;">
                 <input type="number" class="vetrina-input-stock" data-field="stock" data-idx="${idx}" value="${stockVal}" title="Pezzi disponibili" style="width:55px;">
+              </td>
+              <td style="text-align:center;">
+                <button type="button" onclick="window.ClwEcomToggleHiddenTop10(${idx})" title="${isHidden ? 'Nascosto al pubblico — clicca per mostrare' : 'Visibile al pubblico — clicca per nascondere'}" style="background:${isHidden ? '#fef3c7' : '#ecfdf5'}; color:${isHidden ? '#92400e' : '#065f46'}; border:1px solid ${isHidden ? '#fcd34d' : '#6ee7b7'}; border-radius:6px; padding:5px 8px; font-size:0.74rem; cursor:pointer; font-weight:700; white-space:nowrap;">
+                  ${isHidden ? '🚫 Nascosto' : '👁️ Visibile'}
+                </button>
               </td>
               <td style="text-align:center;">
                 <button type="button" style="background:#fee2e2; color:#dc2626; border:1px solid #fca5a5; border-radius:6px; padding:6px 10px; font-size:0.8rem; cursor:pointer; font-weight:700;" onclick="window.ClwEcomRemoveTop10(${idx})" title="Rimuovi questo articolo dalla vetrina">
@@ -1942,6 +2139,11 @@
               EcomState.top10Config[i][field] = parseFloat(inp.value) || 0;
             } else if (field === 'stock') {
               EcomState.top10Config[i][field] = parseInt(inp.value, 10) || 0;
+            } else if (field === 'imageUrl') {
+              EcomState.top10Config[i].imageUrl = inp.value.trim();
+              const resolved = resolveEcomImageUrl(inp.value.trim());
+              const imgEl = document.getElementById(`tblThumb_${i}`);
+              if (imgEl) imgEl.src = resolved || getSmartProductVisual(EcomState.top10Config[i]);
             } else {
               EcomState.top10Config[i][field] = inp.value;
             }
@@ -2978,8 +3180,8 @@
         showToast('⚠️ Inserisci almeno Codice, Titolo e Prezzo valido!');
         return;
       }
-      if (EcomState.top10Config.length >= 24) {
-        showToast('⚠️ La vetrina contiene già 20 articoli!');
+      if (EcomState.top10Config.length >= MAX_SHOWCASE_ITEMS) {
+        showToast(`⚠️ La vetrina contiene già ${MAX_SHOWCASE_ITEMS} articoli!`);
         return;
       }
 
@@ -2994,7 +3196,8 @@
         price,
         listPrice,
         stock,
-        imageUrl
+        imageUrl: resolveEcomImageUrl(imageUrl) || imageUrl,
+        hidden: false
       });
 
       // Pulisci campi
@@ -3005,7 +3208,23 @@
       document.getElementById('manualImageUrl').value = '';
 
       switchVetrinaTab('current');
-      showToast(`✅ Articolo "${code}" inserito con successo nei Top in Vetrina!`);
+      showToast(`✅ Articolo "${code}" inserito! Clicca "Salva & Pubblica su Supabase" per renderlo visibile a tutti.`);
+    });
+
+    document.getElementById('chkOnlyShowcasePublic')?.addEventListener('change', (e) => {
+      EcomState.onlyShowcasePublic = Boolean(e.target.checked);
+    });
+
+    document.getElementById('btnQuickPublishCloud')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btnQuickPublishCloud');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Pubblicazione su Supabase...'; }
+      const res = await saveTop10ConfigToCloud();
+      if (btn) { btn.disabled = false; btn.textContent = '☁️ Pubblica su Supabase Ora'; }
+      if (res.ok) {
+        showToast(`✅ Pubblicati ${EcomState.top10Config.filter(x => !x.hidden).length} articoli su Supabase! Ora li vedono tutti i clienti online.`);
+      } else {
+        showToast(`⚠️ Errore pubblicazione Supabase: ${res.error || 'riprova tra poco'}`);
+      }
     });
 
     document.getElementById('btnResetDefaultTop10')?.addEventListener('click', () => {
@@ -3015,17 +3234,35 @@
       renderVetrinaManagerList();
       applyFilters();
       updateSeoStructuredDataAndMeta();
-      showToast('↺ Ripristinati i 20 articoli consigliati in vetrina!');
+      showToast('↺ Ripristinati gli articoli consigliati in vetrina (clicca Salva per pubblicare su Supabase).');
     });
 
-    document.getElementById('btnSaveTop10Config')?.addEventListener('click', () => {
-      saveTop10ConfigToStorage();
-      EcomState.products = mergeTop10WithCatalog(EcomState.products);
-      populateBrandFilter();
-      applyFilters();
-      updateSeoStructuredDataAndMeta();
-      closeVetrinaManagerModal();
-      showToast('✅ Vetrina Top 10, Foto e Dati Strutturati SEO aggiornati!');
+    document.getElementById('btnSaveTop10Config')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btnSaveTop10Config');
+      const origTxt = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '⏳ Salvataggio su Supabase...';
+      }
+      try {
+        const res = await saveTop10ConfigToCloud();
+        EcomState.products = mergeTop10WithCatalog(EcomState.products);
+        populateBrandFilter();
+        applyFilters();
+        updateSeoStructuredDataAndMeta();
+        closeVetrinaManagerModal();
+        const visCount = EcomState.top10Config.filter(x => !x.hidden).length;
+        if (res.ok) {
+          showToast(`☁️ Vetrina pubblicata su Supabase! ${visCount} articoli subito visibili a tutti i clienti online.`);
+        } else {
+          showToast(`⚠️ Salvata in locale ma errore Supabase (${res.error || 'offline'}). Riprova.`);
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origTxt;
+        }
+      }
     });
 
     document.getElementById('btnCloseOrderModal')?.addEventListener('click', closeOrderModal);

@@ -177,34 +177,47 @@
         </button>
         <div class="b2b-support-pill">
           <span style="font-size:0.7rem; color:#64748b; display:block;">Assistenza Ordini:</span>
-          <strong>📞 055-4289074</strong>
+          <strong>📞 320-6768063</strong>
         </div>
       </div>
     </div>
   </header>
 
-  <!-- BANNER PROMOZIONALE & INTRODUZIONE SEO + SCONTO EXTRA PAGAMENTO IMMEDIATO -->
+  <!-- BANNER STATO SINCRONIZZAZIONE CLOUD SUPABASE (ADMIN) -->
+  <div id="cloudSyncStatusBar" style="max-width:1280px; margin:12px auto 0; padding:12px 18px; border-radius:10px; border:1px solid #93c5fd; background:#eff6ff; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:0.86rem;">
+    <div id="cloudSyncStatusText">⏳ Controllo stato vetrina su Supabase...</div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <button type="button" id="btnQuickPublishCloud" style="display:none; background:#059669; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-weight:800; cursor:pointer; font-size:0.84rem;">
+        ☁️ Pubblica su Supabase Ora
+      </button>
+      <a href="/e-com/" target="_blank" rel="noopener" style="background:#0f172a; color:#fff; text-decoration:none; border-radius:8px; padding:8px 12px; font-weight:700; font-size:0.8rem;">
+        👁️ Apri Vetrina Pubblica ↗
+      </a>
+    </div>
+  </div>
+
+  <!-- BANNER AMMINISTRATORE VETRINA E-COMMERCE -->
   <section class="promo-banner" id="promoBannerSection">
     <div class="promo-banner-content">
       <div class="promo-banner-flex">
         <div>
-          <div class="promo-tag" id="promoExtraDiscountTag">🎁 SCONTO EXTRA -4% SE PAGHI SUBITO CON CARTA • CONDIZIONI B2B RI.BA. ATTIVE</div>
-          <h2 id="promoBannerTitle">I 10 Migliori Prodotti Climatizzazione &amp; Arredo Bagno in Pronta Consegna</h2>
-          <p id="promoBannerDesc">Aggiungi uno o più prodotti al <strong>Carrello Multi-Articolo</strong> e genera il tuo ordine in autonomia: se saldi subito con Carta ottieni il <strong id="promoExtraPctText">4% di Sconto Extra Immediato</strong>! Sei un cliente B2B abilitato? Al checkout puoi usare anche il tuo pagamento abituale (es. <strong>Ri.Ba. 60-90 gg</strong>).</p>
+          <div class="promo-tag" id="promoExtraDiscountTag">⚙️ PANNELLO AMMINISTRATORE VETRINA • SINCRONIZZATO SU SUPABASE</div>
+          <h2 id="promoBannerTitle">Gestione Vetrina Pubblica E-Commerce Climawell</h2>
+          <p id="promoBannerDesc">Scegli esattamente quali prodotti mostrare al pubblico su <strong>/e-com/</strong> (Instagram, TikTok e Web), imposta prezzi netti, giacenze, foto Cloudflare R2 (<code>miniaqua.png</code>) e pubblica subito online su <strong>Supabase</strong>.</p>
           <div class="promo-highlights">
-            <span>🛒 Carrello Multi-Prodotto</span>
-            <span id="highlightExtraDiscount">💳 -4% Sconto Extra Pagamento Immediato</span>
-            <span>🏢 Ri.Ba. 60-90gg per B2B Abilitati</span>
-            <span>⚡ Spedizione Rapida 24/48h</span>
+            <span>☁️ Pubblicazione istantanea su Supabase</span>
+            <span>🖼️ Foto R2 (media.ordersgo.net)</span>
+            <span>🏦 Bonifico Anticipato o Consegna</span>
+            <span>⚡ Ordini automatici in PLUS2000</span>
           </div>
         </div>
         <div class="seo-score-card" id="seoStatusBox">
-          <div class="seo-score-title">🚀 Vendita Diretta &amp; SEO</div>
-          <div class="seo-score-value" id="seoBadgeStatus">🟢 Google &amp; Social Ready</div>
-          <div class="seo-score-sub" id="seoItemsCountText">10 Prodotti con Schema.org JSON-LD attivo</div>
+          <div class="seo-score-title">🚀 Controllo Vetrina Live</div>
+          <div class="seo-score-value" id="seoBadgeStatus">🟢 Cloud Supabase Attivo</div>
+          <div class="seo-score-sub" id="seoItemsCountText">Sincronizzazione in corso...</div>
           <div style="display:flex; flex-direction:column; gap:6px;">
-            <button type="button" class="btn-seo-preview" id="btnOpenSeoInspector">⚙️ Gestisci Top 10 &amp; Foto</button>
-            <button type="button" class="btn-seo-preview" id="btnOpenSocialStudioQuick" style="background:rgba(16,185,129,0.25); border-color:rgba(16,185,129,0.5);">📣 Crea Post Social &amp; Regole Pagamenti</button>
+            <button type="button" class="btn-seo-preview" id="btnOpenSeoInspector">⚙️ Gestisci Vetrina, Prezzi &amp; Foto</button>
+            <button type="button" class="btn-seo-preview" id="btnOpenSocialStudioQuick" style="background:rgba(16,185,129,0.25); border-color:rgba(16,185,129,0.5);">📣 Crea Post Social &amp; Link Diretti</button>
           </div>
         </div>
       </div>
@@ -215,11 +228,12 @@
   <nav class="filter-bar-sticky" aria-label="Filtri catalogo prodotti">
     <div class="filter-container">
       <div class="category-pills" id="categoryPills">
-        <button class="cat-pill active" data-cat="TOP10">🖤 Black Friday <span class="pill-count" id="countTop10">16</span></button>
-        <button class="cat-pill" data-cat="ATTREZZATURA">🔧 Attrezzatura Core</button>
-        <button class="cat-pill" data-cat="LAVAGGIO">🧪 Lavaggio &amp; Chimica</button>
-        <button class="cat-pill" data-cat="CLIMA">❄️ Climatizzatori</button>
-        <button class="cat-pill" data-cat="POMPE">🔥 Pompe di Calore</button>
+        <button class="cat-pill active" data-cat="TOP10">⭐ In Vetrina <span class="pill-count" id="countTop10">12</span></button>
+        <button class="cat-pill" data-cat="ATTREZZATURA">🔧 Attrezzatura</button>
+        <button class="cat-pill" data-cat="LAVAGGIO">🧪 Trattamento &amp; Lavaggio</button>
+        <button class="cat-pill" data-cat="CLIMA">❄️ Clima &amp; Condensa</button>
+        <button class="cat-pill" data-cat="POMPE">🔥 Caldaie &amp; Smart</button>
+        <button class="cat-pill" data-cat="ARREDO">🚿 Arredo Bagno</button>
         <button class="cat-pill" data-cat="ALL">📦 Tutto il Listino</button>
       </div>
 
@@ -249,11 +263,11 @@
     </div>
   </nav>
 
-  <!-- BANNER MODALITÀ VETRINA TOP 10 -->
+  <!-- BANNER MODALITÀ VETRINA -->
   <div class="curated-notice-bar" id="curatedNoticeBar">
     <div class="curated-notice-inner">
       <div>
-        <strong>✨ Fai da te il tuo ordine:</strong> clicca su <strong>"+ Carrello"</strong> su più articoli per combinarli in un'unica spedizione e sbloccare lo <strong>Sconto Extra Pagamento Immediato</strong>!
+        <strong>✨ Anteprima Vetrina:</strong> questi sono gli articoli in evidenza. Usa <strong>"⚙️ Gestisci Vetrina, Prezzi &amp; Foto"</strong> per aggiungere, nascondere o riordinare i prodotti e pubblicarli subito su Supabase.
       </div>
       <div class="curated-notice-actions">
         <button type="button" class="btn-inline-link" id="btnSwitchToAllCatalog">Esplora l'intero listino tecnico &rarr;</button>
@@ -580,26 +594,31 @@
           </button>
         </div>
 
-        <!-- PANNELLO 1: TABELLA ARTICOLI IN VETRINA (MODIFICA RAPIDA PREZZI E TITOLI) -->
+        <!-- PANNELLO 1: TABELLA ARTICOLI IN VETRINA (MODIFICA RAPIDA PREZZI, FOTO E VISIBILITÀ) -->
         <div id="panelVetrinaCurrent" class="vetrina-tab-panel active">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <p style="font-size:0.82rem; color:#64748b; margin:0;">
-              💡 <strong>Modifica rapida:</strong> modifica il prezzo netto, il listino o il titolo direttamente nelle caselle qui sotto. Usa le frecce per cambiare l'ordine in vetrina.
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px;">
+            <p style="font-size:0.8rem; color:#475569; margin:0;">
+              💡 <strong>Foto Cloudflare R2:</strong> scrivi solo il nome file caricato in <code>_images/</code> (es. <code>miniaqua.png</code>) oppure un URL <code>https://...</code>. Usa <strong>👁️ Visibile / 🚫 Nascosto</strong> per accendere o spegnere singoli articoli.
             </p>
+            <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:700; color:#0f172a; cursor:pointer; background:#fff; border:1px solid #cbd5e1; padding:6px 10px; border-radius:6px;">
+              <input type="checkbox" id="chkOnlyShowcasePublic" style="width:16px; height:16px;">
+              <span>🔒 Mostra al pubblico SOLO questi articoli (nascondi resto del listino)</span>
+            </label>
           </div>
 
           <div class="vetrina-table-container">
             <table class="vetrina-edit-table">
               <thead>
                 <tr>
-                  <th style="width:55px; text-align:center;">Ordine</th>
-                  <th style="width:65px; text-align:center;">Foto</th>
-                  <th style="width:120px;">Codice</th>
+                  <th style="width:52px; text-align:center;">Ordine</th>
+                  <th style="width:130px; text-align:center;">Foto (R2 / URL)</th>
+                  <th style="width:115px;">Codice</th>
                   <th>Titolo Commerciale in Vetrina</th>
-                  <th style="width:130px; text-align:right;">Prezzo Netto (€)</th>
-                  <th style="width:115px; text-align:right;">Listino (€)</th>
-                  <th style="width:80px; text-align:center;">Pezzi</th>
-                  <th style="width:70px; text-align:center;">Azione</th>
+                  <th style="width:115px; text-align:right;">Prezzo Netto (€)</th>
+                  <th style="width:105px; text-align:right;">Listino (€)</th>
+                  <th style="width:68px; text-align:center;">Pezzi</th>
+                  <th style="width:98px; text-align:center;">Pubblico</th>
+                  <th style="width:58px; text-align:center;">Elimina</th>
                 </tr>
               </thead>
               <tbody id="managerTop10TableBody">
@@ -668,7 +687,7 @@
           </button>
           <div style="display:flex; gap:10px;">
             <button type="button" class="btn-save-top10" id="btnSaveTop10Config" style="padding:10px 20px; font-size:0.92rem; font-weight:800; background:#059669; color:#fff; border:none; border-radius:8px; cursor:pointer;">
-              💾 Salva Vetrina &amp; Aggiorna Prezzi Online
+              ☁️ Salva &amp; Pubblica Online (Supabase)
             </button>
           </div>
         </div>
@@ -1037,7 +1056,7 @@
   <script src="https://js.stripe.com/v3/"></script>
   <script src="/config/companyConfig.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="/supabaseClient.js?v=20261222-ecom1"></script>
-  <script src="ecom.js?v=20261222-ecom1"></script>
+  <script src="/supabaseClient.js?v=20261223-ecom2"></script>
+  <script src="ecom.js?v=20261223-ecom2"></script>
 </body>
 </html>

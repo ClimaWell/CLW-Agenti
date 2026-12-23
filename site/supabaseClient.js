@@ -1713,13 +1713,65 @@
       const client = initClient();
       if (client) {
         try {
-          const { data, error } = await client.from('hub_campaigns').select('*').order('created_at', { ascending: false }).limit(20);
+          const { data, error } = await client
+            .from('hub_campaigns')
+            .select('*')
+            .neq('channel', 'ecom_showcase')
+            .order('created_at', { ascending: false })
+            .limit(20);
           if (!error && data) return data;
         } catch (e) {
           console.warn('[Hub] Eccezione getHubCampaigns:', e);
         }
       }
       return [];
+    },
+
+    // --- E-COMMERCE: VETRINA PUBBLICA SINCRONIZZATA SU SUPABASE ---
+    async getEcomShowcase() {
+      const client = initClient();
+      if (!client) return null;
+      try {
+        const { data, error } = await client
+          .from('hub_campaigns')
+          .select('id,target_filter,created_at')
+          .eq('channel', 'ecom_showcase')
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (!error && data && data.length > 0 && data[0].target_filter) {
+          return data[0].target_filter;
+        }
+      } catch (e) {
+        console.warn('[E-COM] Errore lettura vetrina Supabase:', e);
+      }
+      return null;
+    },
+
+    async saveEcomShowcase(showcasePayload) {
+      const client = initClient();
+      if (!client) return { ok: false, error: 'Client Supabase non inizializzato' };
+      try {
+        const row = {
+          id: '00000000-0000-4000-8000-00000000ec01',
+          channel: 'ecom_showcase',
+          title: 'Vetrina Pubblica E-Commerce Climawell',
+          subject: 'Configurazione Articoli e Prezzi E-COM',
+          status: 'attiva',
+          recipients_count: Array.isArray(showcasePayload?.items) ? showcasePayload.items.length : 0,
+          target_filter: showcasePayload
+        };
+        const { error } = await client
+          .from('hub_campaigns')
+          .upsert(row, { onConflict: 'id' });
+        if (error) {
+          console.warn('[E-COM] Errore salvataggio vetrina Supabase:', error);
+          return { ok: false, error: error.message || String(error) };
+        }
+        return { ok: true };
+      } catch (e) {
+        console.warn('[E-COM] Eccezione salvataggio vetrina Supabase:', e);
+        return { ok: false, error: e.message || String(e) };
+      }
     },
 
     // --- COMMERCIAL HUB: MARKETPLACE AMAZON FBM ---
